@@ -1,0 +1,10 @@
+venv/
+dados/
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+accounts.json
+filtros.json
+perfil.txt
+config.json

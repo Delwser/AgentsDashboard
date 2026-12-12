@@ -1,0 +1,20 @@
+venv/
+logs/
+*.log
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+backend/agents.json
+backend/commands.json
+backend/email.json
+backend/tasks.json
+backend/gcal.json
+backend/google_client.json
+backend/google_token.json
+AgentsDashboard-instalador.zip
+
+# Ferramentas locais
+.claude/
+.vscode/
+.idea/

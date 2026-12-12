@@ -1,0 +1,75 @@
+// Same origin as the page, so it works on localhost or 127.0.0.1 alike.
+const API = '/api';
+
+async function request(path, options = {}) {
+  const r = await fetch(API + path, {
+    ...options,
+    headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+  });
+  if (r.status === 204) return null;
+  let data = null;
+  try { data = await r.json(); } catch { /* empty body */ }
+  if (!r.ok) {
+    let msg = data?.detail ?? `Erro ${r.status}`;
+    // FastAPI validation errors come as a list
+    if (Array.isArray(msg)) msg = msg.map(d => d.msg).join('; ');
+    throw new Error(msg);
+  }
+  return data;
+}
+
+const json = body => JSON.stringify(body);
+
+export const api = {
+  list: () => request('/agents'),
+  create: data => request('/agents', { method: 'POST', body: json(data) }),
+  update: (id, data) => request(`/agents/${id}`, { method: 'PATCH', body: json(data) }),
+  remove: id => request(`/agents/${id}`, { method: 'DELETE' }),
+  action: (id, action) => request(`/agents/${id}/action`, { method: 'POST', body: json({ action }) }),
+  bulk: action => request('/agents/bulk', { method: 'POST', body: json({ action }) }),
+  logs: (id, offset = 0) => request(`/agents/${id}/logs?offset=${offset}`),
+  logsDownloadUrl: id => `${API}/agents/${id}/logs/download`,
+  browse: (path = '') => request(`/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`),
+  inspect: folder => request(`/inspect?folder=${encodeURIComponent(folder)}`),
+};
+
+export const taskApi = {
+  list: () => request('/tasks'),
+  create: data => request('/tasks', { method: 'POST', body: json(data) }),
+  update: (id, data) => request(`/tasks/${id}`, { method: 'PATCH', body: json(data) }),
+  remove: id => request(`/tasks/${id}`, { method: 'DELETE' }),
+  complete: id => request(`/tasks/${id}/complete`, { method: 'POST' }),
+  reopen: id => request(`/tasks/${id}/reopen`, { method: 'POST' }),
+  snooze: (id, mode) => request(`/tasks/${id}/snooze`, { method: 'POST', body: json({ mode }) }),
+  clearDone: () => request('/tasks/done', { method: 'DELETE' }),
+  gcal: () => request('/gcal'),
+  setGcal: enabled => request('/gcal', { method: 'PUT', body: json({ enabled }) }),
+  connectGcal: () => request('/gcal/connect', { method: 'POST' }),
+  clearGcal: () => request('/gcal/clear', { method: 'POST' }),
+};
+
+export const emailApi = {
+  config: () => request('/email/config'),
+  setAgent: agent_id => request('/email/config', { method: 'PUT', body: json({ agent_id }) }),
+  view: (conta = '') => request(`/email/view${conta ? `?conta=${encodeURIComponent(conta)}` : ''}`),
+  filters: () => request('/email/filters'),
+  addRule: rule => request('/email/filters/rules', { method: 'POST', body: json(rule) }),
+  deleteRule: id => request(`/email/filters/rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  setLimit: limite => request('/email/filters/limit', { method: 'PUT', body: json({ limite }) }),
+  profile: () => request('/email/profile'),
+  saveProfile: texto => request('/email/profile', { method: 'PUT', body: json({ texto }) }),
+  refresh: () => request('/email/refresh', { method: 'POST' }),
+  rescore: modo => request('/email/rescore', { method: 'POST', body: json({ modo }) }),
+  /** Raw Response: the caller reads the body as a stream. */
+  summary: async (conta, signal) => {
+    const r = await fetch(`${API}/email/summary`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: json({ conta }), signal,
+    });
+    if (!r.ok) {
+      let msg = `Erro ${r.status}`;
+      try { msg = (await r.json()).detail ?? msg; } catch { /* not JSON */ }
+      throw new Error(msg);
+    }
+    return r;
+  },
+};

@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    :root {
+      --bg:       #0d1117;
+      --surface:  #161b22;
+      --border:   #30363d;
+      --text:     #e6edf3;
+      --muted:    #8b949e;
+      --green:    #3fb950;
+      --red:      #f85149;
+      --yellow:   #d29922;
+      --accent:   #58a6ff;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      width: 300px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      font-size: 13px;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+    .logo svg { color: var(--accent); }
+
+    .server-status {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--red);
+      transition: background .3s;
+    }
+    .dot.online { background: var(--green); }
+
+    /* Summary row */
+    .summary {
+      display: flex;
+      padding: 12px 14px;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .summary-card {
+      flex: 1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      text-align: center;
+    }
+    .summary-card .num { font-size: 24px; font-weight: 700; }
+    .summary-card .lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+    .num.green { color: var(--green); }
+    .num.gray  { color: var(--muted); }
+
+    /* Agent list */
+    .agent-list {
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .agent-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-bottom: 1px solid rgba(255,255,255,.05);
+    }
+    .agent-row .adot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .adot.running { background: var(--green); box-shadow: 0 0 5px var(--green); }
+    .adot.stopped { background: var(--muted); }
+    .adot.error, .adot.crashed { background: var(--red); }
+    .agent-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .agent-badge {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .agent-badge.running { background: #0d2318; color: var(--green); }
+    .agent-badge.stopped { background: #1f2937; color: var(--muted); }
+    .agent-badge.error, .agent-badge.crashed { background: #2d0f0e; color: var(--red); }
+
+    .empty-msg {
+      padding: 20px 14px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    /* Footer */
+    footer {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .last-check { font-size: 10px; color: var(--muted); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--surface);
+      color: var(--text);
+      transition: background .15s;
+    }
+    .btn:hover { background: var(--border); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #000; font-weight: 700; }
+    .btn-primary:hover { background: #79bbff; }
+    .btn-sm { padding: 4px 8px; font-size: 11px; }
+
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="logo">
+      <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="8" r="4"/>
+        <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>
+      </svg>
+      Agents Monitor
+    </div>
+    <div class="server-status">
+      <span class="dot" id="srv-dot"></span>
+      <span id="srv-label">Checking…</span>
+    </div>
+  </header>
+
+  <div class="summary">
+    <div class="summary-card">
+      <div class="num" id="num-total">—</div>
+      <div class="lbl">Total</div>
+    </div>
+    <div class="summary-card">
+      <div class="num green" id="num-running">—</div>
+      <div class="lbl">Running</div>
+    </div>
+    <div class="summary-card">
+      <div class="num gray" id="num-stopped">—</div>
+      <div class="lbl">Stopped</div>
+    </div>
+  </div>
+
+  <div class="agent-list" id="agent-list">
+    <div class="empty-msg" id="loading-msg">Loading agents…</div>
+  </div>
+
+  <footer>
+    <span class="last-check" id="last-check"></span>
+    <div style="display:flex;gap:6px">
+      <button class="btn btn-sm" id="btn-refresh" title="Refresh now">↻</button>
+      <button class="btn btn-primary" id="btn-open">🚀 Open Dashboard</button>
+    </div>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,155 @@
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class AgentCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    folder: str = Field(min_length=1)
+    script: str = Field(min_length=1)
+    description: str = ""
+    args: str = ""
+    auto_restart: bool = False
+    start_with_panel: bool = False
+    advanced_args: str = ""
+    default_start: Literal["normal", "avancado"] = "normal"
+
+    @field_validator("name", "folder", "script", "description", "args", "advanced_args")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+
+class AgentUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    folder: Optional[str] = None
+    script: Optional[str] = None
+    description: Optional[str] = None
+    args: Optional[str] = None
+    auto_restart: Optional[bool] = None
+    start_with_panel: Optional[bool] = None
+    advanced_args: Optional[str] = None
+    default_start: Optional[Literal["normal", "avancado"]] = None
+
+    @field_validator("name", "folder", "script", "description", "args", "advanced_args")
+    @classmethod
+    def _strip(cls, v: Optional[str]) -> Optional[str]:
+        return v.strip() if isinstance(v, str) else v
+
+
+class AgentAction(BaseModel):
+    action: Literal["start", "start_advanced", "stop", "restart"]
+
+
+class BulkAction(BaseModel):
+    action: Literal["start", "stop"]
+
+
+class TerminalCreate(BaseModel):
+    shell: str = "powershell"
+    cwd: str = ""
+    agent_id: str = ""
+    command: str = ""
+    run_agent: bool = False   # type the agent's own command (python script args)
+    title: str = ""
+    cols: int = Field(default=120, ge=10, le=500)
+    rows: int = Field(default=30, ge=5, le=200)
+
+
+class TerminalUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=60)
+
+
+class CommandCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    command: str = Field(min_length=1, max_length=20000)
+    shell: str = "powershell"
+    description: str = ""
+    cwd: str = ""
+    agent_id: str = ""
+
+    @field_validator("name", "description", "cwd", "agent_id")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+
+class EmailConfig(BaseModel):
+    agent_id: str = Field(min_length=1)
+
+
+class EmailRule(BaseModel):
+    tipo: Literal["prioridade", "bloqueio"]
+    alvo: Literal["remetente", "palavra"]
+    valor: str = Field(max_length=200)
+    conta: Optional[str] = None
+
+
+class EmailLimit(BaseModel):
+    limite: int = Field(ge=0, le=100)
+
+
+class EmailProfile(BaseModel):
+    texto: str = Field(max_length=4000)
+
+
+class EmailRescore(BaseModel):
+    modo: Literal["todas", "sem-nota"]
+
+
+class EmailSummary(BaseModel):
+    conta: str = Field(default="todas", min_length=1, max_length=40)
+
+
+class CommandUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    command: Optional[str] = Field(default=None, min_length=1, max_length=20000)
+    shell: Optional[str] = None
+    description: Optional[str] = None
+    cwd: Optional[str] = None
+    agent_id: Optional[str] = None
+
+
+# ─── Tasks ───────────────────────────────────────────────────────────────────
+
+class RepeatIn(BaseModel):
+    kind: Literal["none", "daily", "weekdays", "weekly", "monthly"] = "none"
+    days: list[int] = []
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[int]) -> list[int]:
+        if any(d < 0 or d > 6 for d in v):
+            raise ValueError("dias vão de 0 (segunda) a 6 (domingo)")
+        return v
+
+
+Priority = Literal["high", "medium", "low", "none"]
+
+
+class TaskCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    note: str = Field(default="", max_length=5000)
+    date: str = ""
+    time: str = ""
+    repeat: RepeatIn = RepeatIn()
+    remind: Optional[int] = 0
+    priority: Priority = "none"
+
+
+class TaskUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    note: Optional[str] = Field(default=None, max_length=5000)
+    date: Optional[str] = None
+    time: Optional[str] = None
+    repeat: Optional[RepeatIn] = None
+    remind: Optional[int] = None
+    priority: Optional[Priority] = None
+
+
+class TaskSnooze(BaseModel):
+    mode: Literal["10m", "1h", "tomorrow"]
+
+
+class GcalToggle(BaseModel):
+    enabled: bool

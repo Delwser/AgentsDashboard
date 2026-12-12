@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agents Dashboard</title>
+  <link rel="icon" type="image/png" href="/static/icons/icon32.png" />
+  <link rel="stylesheet" href="/static/vendor/xterm/xterm.css" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <!-- Applies the saved theme before the first paint. -->
+  <script src="/static/js/appearance.js"></script>
+</head>
+<body>
+  <div class="app">
+
+    <!-- ── Top bar ─────────────────────────────────────────────────────── -->
+    <header class="topbar">
+      <button class="btn btn-icon btn-ghost side-toggle" id="btn-sidebar" type="button"
+        aria-controls="sidebar" aria-expanded="true" title="Recolher lista de agentes (Ctrl+B)">
+        <span data-icon="sidebar" data-size="18"></span>
+      </button>
+      <a class="brand" href="#/">
+        <span class="brand-mark" data-icon="bot"></span>
+        <span>Agents Dashboard</span>
+      </a>
+
+      <nav class="nav">
+        <a class="nav-link active" data-nav="agents" href="#/"><span data-icon="grid"></span> Agentes</a>
+        <a class="nav-link" data-nav="emails" href="#/emails"><span data-icon="mail"></span> E-mails</a>
+        <a class="nav-link" data-nav="tarefas" href="#/tarefas"><span data-icon="checklist"></span> Tarefas <span class="nav-badge" id="tasks-badge" hidden title="Tarefas atrasadas"></span></a>
+        <a class="nav-link" data-nav="terminal" href="#/terminal"><span data-icon="terminal"></span> Terminal</a>
+        <a class="nav-link" data-nav="personalizar" href="#/personalizar"><span data-icon="palette"></span> Personalizar</a>
+      </nav>
+
+      <div class="summary" id="summary">
+        <span class="chip"><b id="sum-total">0</b> agentes</span>
+        <span class="chip chip-ok"><i class="dot running"></i><b id="sum-running">0</b> rodando</span>
+        <span class="chip chip-err" id="sum-crashed-wrap" hidden><i class="dot crashed"></i><b id="sum-crashed">0</b> com erro</span>
+      </div>
+
+      <div class="conn" id="conn" title="Conexão em tempo real com o servidor">
+        <span class="conn-dot"></span>
+        <span class="conn-label">Conectando…</span>
+      </div>
+    </header>
+
+    <div class="layout">
+
+      <!-- ── Sidebar ───────────────────────────────────────────────────── -->
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-top">
+          <button class="btn btn-primary btn-block" id="btn-new">
+            <span data-icon="plus"></span> Novo agente
+          </button>
+          <label class="search">
+            <span data-icon="search"></span>
+            <input id="search" type="search" placeholder="Buscar agente" autocomplete="off" />
+            <kbd>/</kbd>
+          </label>
+          <div class="segmented" id="filters" role="tablist">
+            <button data-filter="all" class="active">Todos</button>
+            <button data-filter="running">Rodando</button>
+            <button data-filter="stopped">Parados</button>
+            <button data-filter="crashed">Erro</button>
+          </div>
+        </div>
+
+        <nav class="agent-list" id="agent-list"></nav>
+
+        <div class="sidebar-foot">
+          <button class="btn btn-ghost btn-sm" id="btn-start-all"><span data-icon="play"></span> Iniciar todos</button>
+          <button class="btn btn-ghost btn-sm" id="btn-stop-all"><span data-icon="stop"></span> Parar todos</button>
+        </div>
+      </aside>
+
+      <!-- ── Main ──────────────────────────────────────────────────────── -->
+      <main id="main" class="main"></main>
+    </div>
+  </div>
+
+  <!-- ── Agent form (create / edit) ─────────────────────────────────────── -->
+  <dialog class="modal" id="dlg-agent">
+    <form method="dialog" id="agent-form" novalidate>
+      <div class="modal-panel" data-code="x01.agt.4f2a91">
+        <header class="modal-head">
+          <h2 id="agent-form-title">Novo agente</h2>
+          <button type="button" class="btn btn-icon btn-ghost" data-close aria-label="Fechar"><span data-icon="x"></span></button>
+        </header>
+
+        <div class="modal-body">
+          <div class="field">
+            <label for="f-name">Nome <em>*</em></label>
+            <input id="f-name" class="input" type="text" maxlength="80" placeholder="Ex.: Scanner de recon" autocomplete="off" required />
+          </div>
+
+          <div class="field">
+            <label for="f-desc">Descrição</label>
+            <textarea id="f-desc" class="input" rows="2" placeholder="O que esse agente faz (opcional)"></textarea>
+          </div>
+
+          <div class="field">
+            <label>Script Python <em>*</em></label>
+            <div id="f-picker"></div>
+            <div class="target" id="f-target">
+              <span data-icon="file"></span>
+              <span class="target-path" id="f-target-path">Nenhum script selecionado</span>
+            </div>
+            <div class="hint" id="f-python"></div>
+          </div>
+
+          <div class="field">
+            <label for="f-args">Argumentos</label>
+            <input id="f-args" class="input mono" type="text" placeholder="Ex.: -d exemplo.com --verbose" autocomplete="off" spellcheck="false" />
+            <div class="hint">Passados ao script na linha de comando.</div>
+          </div>
+
+          <div class="field">
+            <label for="f-adv">Parâmetros do início avançado</label>
+            <input id="f-adv" class="input mono" type="text" placeholder="Ex.: --resumo" autocomplete="off" spellcheck="false" />
+            <div class="hint">Usados no lugar dos argumentos acima quando você clica em <b>Início avançado</b>.</div>
+          </div>
+
+          <div class="field">
+            <label for="f-default">Início padrão</label>
+            <select id="f-default" class="input">
+              <option value="normal">Normal</option>
+              <option value="avancado">Avançado</option>
+            </select>
+            <div class="hint">Vale para os inícios automáticos: junto com o painel e "Iniciar todos".</div>
+          </div>
+
+          <label class="switch-row">
+            <span>
+              <strong>Reiniciar automaticamente se cair</strong>
+              <small>Até 5 tentativas seguidas, com espera crescente.</small>
+            </span>
+            <input type="checkbox" id="f-auto" class="switch" />
+          </label>
+
+          <label class="switch-row">
+            <span>
+              <strong>Iniciar junto com o painel</strong>
+              <small>Quando o painel abrir, este agente inicia sozinho.</small>
+            </span>
+            <input type="checkbox" id="f-autostart" class="switch" />
+          </label>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="f-submit">Criar agente</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ── Advanced start ─────────────────────────────────────────────────── -->
+  <dialog class="modal modal-sm" id="dlg-adv">
+    <form method="dialog" id="adv-form" novalidate>
+      <div class="modal-panel" data-code="x02.adv.77c0e3">
+        <header class="modal-head">
+          <h2>Início avançado</h2>
+          <button type="button" class="btn btn-icon btn-ghost" data-close aria-label="Fechar"><span data-icon="x"></span></button>
+        </header>
+        <div class="modal-body">
+          <div class="field">
+            <label for="adv-args">Parâmetros</label>
+            <input id="adv-args" class="input mono" type="text" placeholder="Ex.: --resumo" autocomplete="off" spellcheck="false" />
+            <div class="hint">Vai rodar: <span class="mono" id="adv-preview"></span></div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close>Cancelar</button>
+        <button type="button" class="btn" id="adv-save">Salvar</button>
+        <button type="submit" class="btn btn-primary" id="adv-run">Salvar e iniciar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ── Confirm dialog ─────────────────────────────────────────────────── -->
+  <dialog class="modal modal-sm" id="dlg-confirm">
+    <form method="dialog">
+      <div class="modal-panel" data-code="x03.cfm.b1d5aa">
+        <div class="modal-body confirm-body">
+          <span class="confirm-icon" data-icon="alert"></span>
+          <div>
+            <h2 id="confirm-title">Tem certeza?</h2>
+            <p id="confirm-text"></p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button class="btn btn-ghost" value="cancel">Cancelar</button>
+        <button class="btn btn-danger-solid" value="ok" id="confirm-ok">Confirmar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ── Saved command (create / edit) ──────────────────────────────────── -->
+  <dialog class="modal" id="dlg-command">
+    <form method="dialog" id="command-form" novalidate>
+      <div class="modal-panel" data-code="x04.cmd.e90c12">
+        <header class="modal-head">
+          <h2 id="command-form-title">Novo comando</h2>
+          <button type="button" class="btn btn-icon btn-ghost" data-close aria-label="Fechar"><span data-icon="x"></span></button>
+        </header>
+        <div class="modal-body">
+          <div class="field">
+            <label for="c-name">Nome <em>*</em></label>
+            <input id="c-name" class="input" type="text" maxlength="80" placeholder="Ex.: Recon em um domínio" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="c-command">Comando <em>*</em></label>
+            <textarea id="c-command" class="input mono" rows="5" spellcheck="false"
+              placeholder="python scan.py -u {{url}} -v"></textarea>
+            <div class="hint">
+              <span data-icon="info" data-size="13"></span>
+              <span>Use <code>{{nome}}</code> para um valor pedido na hora de rodar, ou <code>{{nome:padrão}}</code> com um valor padrão. Várias linhas rodam uma após a outra.</span>
+            </div>
+            <div class="param-preview" id="c-params"></div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="c-shell">Shell</label>
+              <select id="c-shell" class="input"></select>
+            </div>
+            <div class="field">
+              <label for="c-agent">Rodar como agente</label>
+              <select id="c-agent" class="input"></select>
+            </div>
+          </div>
+          <div class="field" id="c-cwd-field">
+            <label for="c-cwd">Pasta</label>
+            <input id="c-cwd" class="input mono" type="text" spellcheck="false" placeholder="Padrão: a pasta escolhida no terminal" autocomplete="off" />
+            <div class="hint">Vazio usa a pasta do menu "Novo terminal".</div>
+          </div>
+          <div class="field">
+            <label for="c-desc">Descrição</label>
+            <input id="c-desc" class="input" type="text" placeholder="Opcional" autocomplete="off" />
+          </div>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="c-submit">Salvar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ── Parameters before running a command ─────────────────────────────── -->
+  <dialog class="modal modal-sm" id="dlg-params">
+    <form method="dialog" id="params-form">
+      <div class="modal-panel" data-code="x05.prm.3a6f08">
+        <header class="modal-head">
+          <h2 id="params-title">Rodar comando</h2>
+          <button type="button" class="btn btn-icon btn-ghost" data-close aria-label="Fechar"><span data-icon="x"></span></button>
+        </header>
+        <div class="modal-body">
+          <div id="params-fields"></div>
+          <div class="field">
+            <label>Vai rodar</label>
+            <pre class="cmd-final mono" id="params-preview"></pre>
+          </div>
+        </div>
+      </div>
+
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn-go" value="run"><span data-icon="play" data-size="14"></span> Rodar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- ── Preview of the Cyberpunk Glitch modal (Personalizar) ───────────── -->
+  <dialog class="modal modal-sm" id="dlg-demo" data-modal="glitch">
+    <form method="dialog">
+      <div class="modal-panel" data-code="x06.tst.c4be71">
+        <header class="modal-head">
+          <h2>Modal Cyberpunk Glitch</h2>
+          <button class="btn btn-icon btn-ghost" value="cancel" aria-label="Fechar"><span data-icon="x"></span></button>
+        </header>
+        <div class="modal-body">
+          <p>Formulários e avisos do painel vão abrir assim: a barra lateral acende, o painel se desenrola e o título falha por um instante.</p>
+          <p class="gm-ask">Usar este estilo em todos os modais?</p>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <button class="btn btn-ghost" value="cancel" id="demo-no">Agora não</button>
+        <button class="btn btn-primary" value="ok" id="demo-ok">Usar este</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toasts" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
