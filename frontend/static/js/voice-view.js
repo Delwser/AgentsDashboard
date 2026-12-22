@@ -34,3 +34,15 @@ export function testResult(t) {
     called: 'Ouvi o nome e esperaria a ordem.',
   }[t.kind] ?? 'Não entendi o que fazer.';
 }
+
+/** The natural voices box; null = the running dashboard does not have them. */
+export function naturalView(n) {
+  if (!n) return null;
+  const view = (text, button = null, percent = null) => ({ text, button, percent });
+  switch (n.state) {
+    case 'downloading': return view(n.percent == null ? 'Começando o download…' : `Baixando as vozes: ${n.percent}%`, null, n.percent);
+    case 'error': return view(n.error, 'Tentar de novo');
+    case 'ready': return view('Natural masculina e Natural feminina estão na lista. Funcionam sem internet.');
+    default: return view('Duas vozes bem mais parecidas com gente, uma masculina e uma feminina. Rodam neste PC. O download é de cerca de 400 MB, uma vez só.', 'Baixar vozes naturais');
+  }
+}

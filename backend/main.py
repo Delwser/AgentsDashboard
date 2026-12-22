@@ -354,6 +354,12 @@ def api_voice_cancel():
     return voice_service.snapshot()
 
 
+@app.post("/api/voice/natural")
+def api_voice_natural():
+    voice_service.download_natural()
+    return voice_service.snapshot()
+
+
 @app.post("/api/voice/sample")
 def api_voice_sample():
     voice_service.sample()

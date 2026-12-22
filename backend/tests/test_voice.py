@@ -58,6 +58,13 @@ class Rig:
         return [o["text"] for o in self.orders("say")]
 
 
+def test_natural_voices_are_offered_once_downloaded(rig, monkeypatch):
+    rig.on()
+    assert rig.svc.snapshot()["voices"] == ["Daniel"]
+    monkeypatch.setattr(voice.voice_natural, "ready", lambda: True)
+    assert rig.svc.snapshot()["voices"] == ["Natural masculina", "Natural feminina", "Daniel"]
+
+
 @pytest.fixture
 def rig(monkeypatch):
     r = Rig(monkeypatch)

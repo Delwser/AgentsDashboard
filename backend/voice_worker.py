@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import paths
+import voice_natural
 
+NATURAL_GAIN = 1.5   # they are recorded about 3 dB lower than the Windows voices
 MODEL_DIR = paths.MODELS / "voz-small"
 RATE = 16000
 BLOCK_S = 0.1
@@ -112,6 +114,7 @@ class Loop:
             self.mic.close()
             self.seg.reset()
         self.cfg = new
+        self.speaker.prepare(new["voice"])
         if self.direct_until is None:
             self._rest()
         else:
@@ -332,11 +335,16 @@ class Recognizer:
         return " ".join(p.text.strip() for p in parts)
 
 
+def _synth(folder: Path):
+    from voice_synth import Synth
+    return Synth(folder)
+
+
 class Speaker:
-    """Windows voices; works offline."""
+    """Windows voices and, once downloaded, the natural ones; works offline."""
 
     def __init__(self, np):
-        self._np = np
+        self._np, self._natural = np, None
         # Opening the microphone restarts PortAudio, which releases COM on this thread. The voices need it:
         # without a hold of our own, the next sentence kills the process. Same mode as PortAudio (2 = STA).
         import ctypes
@@ -367,22 +375,53 @@ class Speaker:
         import wave
         with wave.open(io.BytesIO(wav)) as r:
             params, frames = r.getparams(), r.readframes(r.getnframes())
-        samples = (self._np.frombuffer(frames, self._np.int16) * (volume / 100)).astype(self._np.int16)
+        samples = self._np.frombuffer(frames, self._np.int16) * (volume / 100)
+        samples = self._np.clip(samples, -32768, 32767).astype(self._np.int16)
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setparams(params)
             w.writeframes(samples.tobytes())
         return out.getvalue()
 
+    def prepare(self, voice: str) -> None:
+        """Opens the natural voice ahead of the first answer (it takes about 1 s), or lets go of its memory."""
+        if not (voice_natural.find(voice) and voice_natural.ready()):
+            self._natural = None
+        elif self._natural is None:
+            try:
+                self._natural = _synth(voice_natural.FOLDER)
+            except Exception as e:  # noqa: BLE001 - the next answer tries again and tells
+                print(f"[voz] voz natural: {type(e).__name__}: {e}", file=sys.stderr)
+
+    def _play(self, wav: bytes, volume: float) -> None:
+        import winsound
+        winsound.PlaySound(self._louder(wav, volume), winsound.SND_MEMORY)
+
     def say(self, text: str, voice: str, volume: int) -> None:
         import asyncio
-        import winsound
+        natural, problem = voice_natural.find(voice), None
+        if natural:
+            voice = natural.windows
+            if voice_natural.ready():
+                try:
+                    self._natural = self._natural or _synth(voice_natural.FOLDER)
+                    wav = self._natural.wav(text, natural.style)
+                except Exception as e:  # noqa: BLE001 - whatever happened, someone still has to speak
+                    print(f"[voz] voz natural: {type(e).__name__}: {e}", file=sys.stderr)
+                    self._natural, problem = None, type(e).__name__
+                else:
+                    return self._try(lambda: self._play(wav, volume * NATURAL_GAIN))
         name = choose_voice(voice, self.voices())
         if name is None:
             raise VoiceError("O Windows não tem nenhuma voz em português instalada")
+        self._try(lambda: self._play(asyncio.run(self._wav(text, name)), volume))
+        if problem:
+            raise VoiceError(f"A voz natural falhou ({problem}), então usei a voz do Windows")
+
+    @staticmethod
+    def _try(speak: Callable[[], None]) -> None:
         try:
-            wav = self._louder(asyncio.run(self._wav(text, name)), volume)
-            winsound.PlaySound(wav, winsound.SND_MEMORY)
+            speak()
         except Exception as e:
             raise VoiceError(f"Não consegui falar ({type(e).__name__})") from e
 

@@ -59,6 +59,9 @@ class FakeSpeaker:
     def beep(self, volume):
         self.log.append("beep")
 
+    def prepare(self, voice):
+        self.prepared = voice
+
     def say(self, text, voice, volume):
         self.during()
         if self.fail:
@@ -287,6 +290,71 @@ def test_end_of_input_stops_and_closes(rig):
     rig.run(1)
     rig.loop.inbox.put(None)
     assert rig.loop.step() is False and not rig.mic.is_open
+
+
+def test_the_voice_is_made_ready_before_it_is_needed(rig):
+    rig.cmd("config", wake=True, mic="", voice="Natural feminina", volume=80, hints="H")
+    assert rig.speaker.prepared == "Natural feminina"
+
+
+class FakeSynth:
+    fail = None
+
+    def __init__(self, folder):
+        if FakeSynth.fail == "abrir":
+            raise MemoryError
+
+    def wav(self, text, style):
+        if FakeSynth.fail == "falar":
+            raise RuntimeError("onnx")
+        return f"{style}:{text}".encode()
+
+
+@pytest.fixture
+def speaker(monkeypatch):
+    s, played = object.__new__(vw.Speaker), []
+    s._natural, s.played = None, played
+
+    async def windows(text, voice):
+        return f"{voice}:{text}".encode()
+    monkeypatch.setattr(s, "voices", lambda: [("Maria", "pt-BR"), ("Daniel", "pt-BR")], raising=False)
+    monkeypatch.setattr(s, "_wav", windows, raising=False)
+    monkeypatch.setattr(s, "_play", lambda wav, volume: played.append((wav.decode(), volume)), raising=False)
+    monkeypatch.setattr(vw.voice_natural, "ready", lambda: True)
+    monkeypatch.setattr(vw, "_synth", FakeSynth)
+    monkeypatch.setattr(FakeSynth, "fail", None)
+    return s
+
+
+def test_natural_voices_speak(speaker):
+    speaker.say("Oi", "Natural masculina", 80)
+    speaker.say("Oi", "Natural feminina", 80)
+    speaker.say("Oi", "Maria", 80)
+    assert [p[0] for p in speaker.played] == ["M5:Oi", "F5:Oi", "Maria:Oi"]
+    assert speaker.played[0][1] > 80 == speaker.played[2][1]  # they are recorded lower
+
+
+@pytest.mark.parametrize("fail", ["abrir", "falar"])
+@pytest.mark.parametrize("voice,instead", [("Natural masculina", "Daniel"), ("Natural feminina", "Maria")])
+def test_broken_natural_voice_never_leaves_it_silent(speaker, monkeypatch, fail, voice, instead):
+    monkeypatch.setattr(FakeSynth, "fail", fail)
+    speaker.prepare(voice)
+    with pytest.raises(vw.VoiceError, match="voz do Windows"):
+        speaker.say("Oi", voice, 80)
+    assert [p[0] for p in speaker.played] == [f"{instead}:Oi"]
+
+
+def test_natural_voice_without_the_files_uses_windows_quietly(speaker, monkeypatch):
+    monkeypatch.setattr(vw.voice_natural, "ready", lambda: False)
+    speaker.say("Oi", "Natural masculina", 80)
+    assert [p[0] for p in speaker.played] == ["Daniel:Oi"]
+
+
+def test_leaving_the_natural_voice_frees_its_memory(speaker):
+    speaker.prepare("Natural masculina")
+    assert speaker._natural
+    speaker.prepare("Daniel")
+    assert speaker._natural is None
 
 
 def test_choose_voice():

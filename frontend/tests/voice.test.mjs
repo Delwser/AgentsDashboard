@@ -1,7 +1,7 @@
 // Run: node --test frontend/tests/voice.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { micView, testResult } from '../static/js/voice-view.js';
+import { micView, naturalView, testResult } from '../static/js/voice-view.js';
 
 const on = extra => ({ installed: true, enabled: true, wake: false, name: 'Alan', state: 'idle', error: null, ...extra });
 const pick = v => { const { cls, action } = micView(v); return `${cls} ${action}`; };
@@ -60,4 +60,18 @@ test('result of a try-out in plain words', () => {
   assert.equal(r('unknown'), 'Não encontrei esse agente.');
   assert.equal(r('unclear'), 'Não entendi o que fazer.');
   assert.equal(r('called'), 'Ouvi o nome e esperaria a ordem.');
+});
+
+test('natural voices: what to show and offer', () => {
+  assert.equal(naturalView(undefined), null); // a dashboard from before them
+  assert.match(naturalView({ state: 'missing' }).button, /Baixar/);
+  const going = naturalView({ state: 'downloading', percent: 42 });
+  assert.equal(going.button, null);
+  assert.match(going.text, /42%/);
+  assert.equal(going.percent, 42);
+  assert.equal(naturalView({ state: 'downloading', percent: null }).percent, null);
+  const bad = naturalView({ state: 'error', error: 'Sem internet' });
+  assert.equal(bad.text, 'Sem internet');
+  assert.match(bad.button, /Tentar de novo/);
+  assert.equal(naturalView({ state: 'ready' }).button, null);
 });

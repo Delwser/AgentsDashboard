@@ -18,6 +18,7 @@ from typing import Callable, Dict, List, Optional
 import agent_manager as am
 import paths
 import voice_config
+import voice_natural
 from voice_text import VoiceAgent, hints, is_yes, norm, pick, refuses, understand
 
 MODEL_FILE = paths.MODELS / "voz-small" / "model.bin"
@@ -172,14 +173,23 @@ class VoiceService:
                 raise Unavailable("Ligue a voz para ouvir")
             self._say(f"Olá, eu sou o {voice_config.load()['name']}")
 
+    def download_natural(self) -> None:
+        def done() -> None:
+            voice_config.update(voice=voice_natural.VOICES[0].name)  # who asked for it wants to hear it
+            self.refresh()
+        voice_natural.install(self._changed, done)
+
     def snapshot(self) -> Dict:
         cfg = voice_config.load()
         with self._lock:
             state = self._state
             if self._starting:
                 state = "thinking"
+            voices = list(self._voices)
+            if voice_natural.ready() and (voices or self._ready_at is not None):
+                voices = [v.name for v in voice_natural.VOICES] + voices
             return {**cfg, "installed": installed(), "state": state, "error": self._error, "mics": list(self._mics),
-                    "voices": list(self._voices), "history": list(self._history), "test": self._test}
+                    "voices": voices, "natural": voice_natural.state(), "history": list(self._history), "test": self._test}
 
     # ── process ──
     def _open(self) -> None:

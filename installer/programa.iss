@@ -86,6 +86,8 @@ Filename: "{tmp}\webview2.exe"; Parameters: "/silent /install"; StatusMsg: "Inst
 Filename: "{app}\{#Exe}"; Parameters: "{#Porta}"; Description: "Abrir o {#Nome}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
+; as vozes naturais ocupam 400 MB e podem ser baixadas de novo: não são dados da pessoa
+Type: filesandordirs; Name: "{localappdata}\{#Id}\voz-natural"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\backend"
 Type: filesandordirs; Name: "{app}\desktop"

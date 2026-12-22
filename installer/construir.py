@@ -280,6 +280,7 @@ def licencas(python: Path, destino: Path) -> None:
     if faltam:
         raise RuntimeError(f"Sem o texto da licença de: {', '.join(faltam)}. Ponha em installer/licencas/<nome>.txt.")
     shutil.copy2(LICENCAS / "modelo-de-voz.txt", destino)
+    shutil.copy2(LICENCAS / "supertonic.txt", destino)
     shutil.copy2(LICENCAS / "inno-setup.txt", destino)
     (destino / "LEIA.txt").write_text(
         "O Agents Dashboard leva junto o Python, um modelo de reconhecimento de voz e as bibliotecas abaixo.\n"

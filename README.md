@@ -46,6 +46,7 @@ do Windows, nunca em arquivo.
 | Uma vez por dia, para saber se há versão nova (dá para desligar em **Personalizar**) | GitHub. Nenhum dado seu é enviado |
 | **Instalar bibliotecas** | PyPI, ou o que o `requirements.txt` mandar |
 | **Instalar a IA** | winget e Ollama |
+| **Baixar vozes naturais** | Hugging Face |
 | E-mails, se você cadastrar uma conta | Gmail |
 | Google Agenda, se você conectar | Google |
 
@@ -180,11 +181,15 @@ Por enquanto a voz só inicia agentes. Aceita iniciar, executar, rodar, abrir e 
 agente combinar, ele pergunta qual; "parar" e "reiniciar" recebem "Não entendi".
 
 **Privacidade:** o reconhecimento roda no próprio PC. Nenhum áudio é gravado nem enviado, e o que for dito
-sem chamar o assistente é descartado. A internet só é usada na instalação.
+sem chamar o assistente é descartado. A internet só é usada para instalar a voz e baixar as vozes naturais.
 
 **Limites:** nos testes com voz real, cerca de 1 em cada 8 frases precisou ser repetida. O reconhecimento
-usa o processador por menos de 1 s a cada frase ouvida e cerca de 400 MB de memória. A resposta falada
-usa as vozes do Windows em português.
+usa o processador por menos de 1 s a cada frase ouvida e cerca de 400 MB de memória.
+
+**Vozes naturais:** a resposta falada usa as vozes do Windows em português. Para uma voz mais parecida com gente,
+clique em **Baixar vozes naturais** na página Voz (cerca de 400 MB, uma vez só). São duas, uma masculina e uma
+feminina, geradas por IA no próprio PC com o [Supertonic 3](https://huggingface.co/Supertone/supertonic-3). Cada
+resposta demora cerca de 0,6 s a mais e a voz ocupa mais uns 600 MB de memória. Se elas falharem, o assistente usa a voz do Windows.
 
 Testes: `node --test frontend/tests/voice.test.mjs`.
 

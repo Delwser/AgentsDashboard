@@ -3,7 +3,7 @@ import { voiceApi } from './api.js';
 import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { esc } from './util.js';
-import { micView, testResult } from './voice-view.js';
+import { micView, naturalView, testResult } from './voice-view.js';
 
 export class VoiceButton {
   constructor(root) {
@@ -122,6 +122,14 @@ export class VoicePage {
                 <input type="range" id="vz-volume" data-set="volume" min="0" max="100" step="5" />
                 <small class="vz-err" data-err="volume" role="alert"></small></div>
               <button type="button" class="btn" data-do="sample">${icon('play', 14)} Ouvir</button>
+              <div class="vz-natural" data-natural hidden>
+                <strong>Vozes naturais</strong>
+                <p class="hint" data-natural-text aria-live="polite"></p>
+                <progress max="100" hidden></progress>
+                <button type="button" class="btn btn-primary btn-sm" data-do="natural" hidden></button>
+                <small>Vozes geradas por IA, com o Supertonic 3.
+                  <a href="https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE" target="_blank" rel="noopener">Licença de uso</a></small>
+              </div>
             </div>
           </section>
         </div>
@@ -170,6 +178,7 @@ export class VoicePage {
       else if (el !== document.activeElement) el.value = v[el.dataset.set];
     }
     q('[data-set="wake"]').disabled = !v.enabled;
+    this._natural(naturalView(v.natural));
     const ready = v.enabled && ['idle', 'waiting'].includes(v.state);
     q('[data-do="sample"]').disabled = !ready;
     const test = q('[data-do="test"]');
@@ -181,6 +190,20 @@ export class VoicePage {
       ? v.history.map(h => `<div class="vz-row"><time>${esc(h.at)}</time><span>“${esc(h.heard)}”</span><b>${esc(h.did)}</b></div>`).join('')
       : '<p class="hint">Nada ainda. A lista some quando o painel é reiniciado.</p>';
     this._rows();
+  }
+
+  _natural(n) {
+    const box = this.el.querySelector('[data-natural]');
+    box.hidden = !n;
+    if (!n) return;
+    const text = box.querySelector('[data-natural-text]');
+    if (text.textContent !== n.text) text.textContent = n.text;
+    const bar = box.querySelector('progress');
+    bar.hidden = n.percent == null;
+    bar.value = n.percent ?? 0;
+    const button = box.querySelector('[data-do="natural"]');
+    button.hidden = !n.button;
+    button.textContent = n.button ?? '';
   }
 
   /** `found`: the list came from the voice process (it is empty while the voice is off). */
@@ -255,7 +278,7 @@ export class VoicePage {
     const what = e.target.closest('[data-do]')?.dataset.do;
     if (!what) return;
     try {
-      this._done(await (what === 'test' ? voiceApi.listen(true) : voiceApi.sample()));
+      this._done(await { test: () => voiceApi.listen(true), sample: voiceApi.sample, natural: voiceApi.natural }[what]());
     } catch (ex) {
       toast(ex.message, 'error');
     }

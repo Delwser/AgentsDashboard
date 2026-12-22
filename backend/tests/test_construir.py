@@ -287,6 +287,7 @@ def test_every_library_brings_its_licence(tmp_path):
     (py / "LICENSE.txt").write_text("PSF")
     REAL["licencas"](py, tmp_path / "licencas")
     got = files(tmp_path / "licencas")
+    assert "supertonic.txt" in got  # its code is in voice_synth.py
     assert {"python/LICENSE.txt", "um-1.0/LICENSE.md", "dois-2.0/COPYING", "ctranslate2-4.9.4/ctranslate2.txt",
             "modelo-de-voz.txt"} <= got
     dist(site, "tres", "3.0")

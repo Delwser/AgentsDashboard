@@ -58,8 +58,10 @@ def argv_agent(tmp_path):
     folder = tmp_path / "argv_agent"
     folder.mkdir()
     (folder / "run.py").write_text(textwrap.dedent("""
-        import json, sys, pathlib
-        pathlib.Path(__file__).with_name("argv.txt").write_text(json.dumps(sys.argv[1:]))
+        import json, os, sys, pathlib
+        out = pathlib.Path(__file__).with_name("argv.txt")
+        out.with_suffix(".tmp").write_text(json.dumps(sys.argv[1:]))
+        os.replace(out.with_suffix(".tmp"), out)  # whoever waits for it never sees it half written
     """), encoding="utf-8")
     return folder
 
@@ -104,7 +106,9 @@ def isolated_gcal(tmp_path, monkeypatch):
 def isolated_voice(tmp_path, monkeypatch):
     """Every test gets its own voice.json."""
     import voice_config
+    import voice_natural
     monkeypatch.setattr(voice_config, "VOICE_FILE", tmp_path / "voice.json")
+    monkeypatch.setattr(voice_natural, "FOLDER", tmp_path / "voz-natural")
     yield
 
 
