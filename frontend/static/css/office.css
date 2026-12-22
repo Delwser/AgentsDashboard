@@ -1,0 +1,119 @@
+/* Aba Escritório: o palco em pixel art, os balões e o editor de visual.
+   Só usa as variáveis dos temas (style.css). */
+
+.page-office { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+.of-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; padding: 18px 28px 0; }
+.of-head h1 { font: 600 24px/1.2 var(--display); text-shadow: var(--title-shadow); }
+.of-count { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+.of-stage { flex: 1; min-height: 0; margin: 8px 16px 16px; overflow: auto; display: flex; }
+.of-scene { position: relative; flex: none; margin: auto; }
+.of-scene canvas { display: block; width: 100%; height: 100%; }
+
+/* ── Balões ── */
+.of-bubbles { position: absolute; inset: 0; pointer-events: none; }
+.of-bubble {
+  --line: var(--border-strong);
+  position: absolute; left: 0; top: 0;
+  width: max-content; max-width: 210px;
+  padding: 5px 9px 6px;
+  border: 0;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  font-size: 12px; line-height: 1.35;
+  cursor: pointer;
+  pointer-events: auto;
+  /* Contorno em degrau, como nos balões de jogos antigos */
+  box-shadow: 0 -2px 0 var(--line), 0 2px 0 var(--line), -2px 0 0 var(--line), 2px 0 0 var(--line);
+}
+.of-bubble::after {
+  content: ""; position: absolute; top: 100%; left: calc(var(--tail, 50%) - 4px);
+  width: 8px; height: 6px;
+  background: var(--line);
+  clip-path: polygon(0 0, 100% 0, 100% 33%, 75% 33%, 75% 66%, 62% 66%, 62% 100%, 38% 100%, 38% 66%, 25% 66%, 25% 33%, 0 33%);
+}
+.of-bubble strong { display: block; font: 600 11px/1.3 var(--narrow); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.of-bubble span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.of-bubble[data-status="running"] { --line: var(--ok); }
+.of-bubble[data-status="running"] strong { color: var(--ok); }
+.of-bubble[data-status="crashed"] { --line: var(--err); }
+.of-bubble[data-status="crashed"] strong { color: var(--err); }
+.of-bubble:hover { background: var(--surface-2); z-index: 2; }
+.of-bubble[aria-pressed="true"] { --line: var(--accent); z-index: 1; }
+.of-bubble:focus-visible { outline-offset: 4px; z-index: 2; }
+
+/* ── Painel do agente ── */
+.of-card {
+  position: absolute; right: 20px; top: 16px; z-index: 3;
+  width: 320px; max-width: calc(100% - 40px);
+  padding: 14px;
+  display: flex; flex-direction: column; gap: 12px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--frame-radius);
+  box-shadow: var(--shadow);
+}
+.of-card-head { display: flex; align-items: center; gap: 12px; }
+.of-card-head > div { flex: 1; min-width: 0; }
+.of-card-head h2 { font: 600 16px/1.3 var(--display); margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.of-card-head .btn { align-self: flex-start; }
+.of-portrait { width: 66px; height: 66px; flex: none; image-rendering: pixelated; background: var(--surface-3); border-radius: var(--frame-radius); }
+.of-card-desc { font-size: 12.5px; color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.of-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ── Sem agentes ── */
+.of-empty {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 22px 28px; text-align: center;
+  background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--frame-radius); box-shadow: var(--shadow);
+}
+.of-empty h2 { font: 600 18px/1.3 var(--display); }
+.of-empty p { margin: 6px 0 16px; color: var(--text-2); }
+
+/* ── Editor de visual ── */
+.modal.of-dialog { width: min(760px, calc(100vw - 32px)); }
+.of-look { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 24px; align-items: start; }
+.of-preview { position: sticky; top: 0; display: flex; flex-direction: column; gap: 8px; }
+.of-preview canvas { width: 204px; height: 276px; image-rendering: pixelated; background: var(--surface-3); border-radius: var(--frame-radius); }
+.of-groups { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.of-group { border: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.of-group legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.of-options, .of-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.of-option {
+  padding: 5px 11px; font-size: 13px;
+  background: var(--surface-2); color: var(--text-2);
+  border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer;
+}
+.of-option:hover { color: var(--text); border-color: var(--border-strong); }
+.of-option[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.of-color {
+  position: relative; width: 28px; height: 28px; padding: 0;
+  display: grid; place-items: center;
+  background: var(--c1); border: 1px solid var(--border-strong); border-radius: var(--radius); cursor: pointer;
+}
+.of-color:hover { border-color: var(--text-2); }
+.of-color[aria-pressed="true"], .of-color-custom.is-active { box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--text); }
+.of-color-custom { color: var(--text-2); }
+.of-color-custom.is-active .icon { display: none; }
+.of-color-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.of-color-custom:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 720px) {
+  .of-head { padding: 14px 16px 0; }
+  .of-stage { margin: 8px; }
+  .of-look { grid-template-columns: 1fr; }
+  .of-preview { position: static; align-items: center; }
+  .of-preview canvas { width: 136px; height: 184px; }
+}
+
+/* ── Menu do topo ──
+   Com a sexta aba o menu não cabe mais ao lado do resumo em telas menores:
+   primeiro aperta, depois tira os ícones, depois o resumo. */
+.nav-link { white-space: nowrap; }
+.conn { margin-left: auto; }
+@media (max-width: 1500px) { .nav-link { padding: 0 9px; } }
+@media (min-width: 1291px) and (max-width: 1420px) { .nav-link > .icon-wrap { display: none; } }
+@media (max-width: 1290px) { .summary { display: none; } }
+@media (max-width: 1120px) { .nav-link > .icon-wrap { display: none; } }

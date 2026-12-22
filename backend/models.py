@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -153,3 +153,21 @@ class TaskSnooze(BaseModel):
 
 class GcalToggle(BaseModel):
     enabled: bool
+
+
+HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+
+
+class OfficeLook(BaseModel):
+    """Same ids as OPTIONS in frontend/static/js/office-sprites.js."""
+    skin: HexColor
+    hair: Literal["careca", "curto", "franja", "espetado", "longo", "coque", "cacheado", "moicano"]
+    hairColor: HexColor
+    top: Literal["camiseta", "moletom", "social", "jaleco", "jaqueta", "regata"]
+    topColor: HexColor
+    bottom: Literal["calca", "bermuda", "saia"]
+    bottomColor: HexColor
+    glasses: Literal["nenhum", "redondo", "quadrado", "escuro", "visor"]
+    hat: Literal["nenhum", "bone", "gorro", "cartola", "coroa", "capacete"]
+    accessory: Literal["nenhum", "fone", "cachecol", "mochila", "cracha", "capa"]
+    extraColor: HexColor

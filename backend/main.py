@@ -15,13 +15,14 @@ import agent_manager as am
 import commands as cmds
 import email_bridge as eb
 import gcal_sync
+import office
 import reminders
 import tasks as tk
 import terminal as term
 from models import (AgentAction, AgentCreate, AgentUpdate, BulkAction, CommandCreate,
                     CommandUpdate, EmailConfig, EmailLimit, EmailProfile, EmailRescore,
-                    EmailRule, EmailSummary, GcalToggle, TaskCreate, TaskSnooze, TaskUpdate,
-                    TerminalCreate, TerminalUpdate)
+                    EmailRule, EmailSummary, GcalToggle, OfficeLook, TaskCreate, TaskSnooze,
+                    TaskUpdate, TerminalCreate, TerminalUpdate)
 
 HOST = "127.0.0.1"  # local only: this API starts processes on this machine
 PORT = 51555
@@ -205,6 +206,7 @@ async def api_update_agent(agent_id: str, body: AgentUpdate):
 @app.delete("/api/agents/{agent_id}", status_code=204)
 async def api_delete_agent(agent_id: str):
     await asyncio.to_thread(am.delete_agent, agent_id)
+    await asyncio.to_thread(office.remove, agent_id)
     await broadcast_agents()
 
 
@@ -249,6 +251,17 @@ def api_agent_logs_download(agent_id: str):
         raise HTTPException(404, "Este agente ainda não tem log")
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in agent["name"]) or agent_id
     return FileResponse(path, media_type="text/plain; charset=utf-8", filename=f"{safe}.log")
+
+
+@app.get("/api/office")
+def api_office():
+    return {"looks": office.list_looks()}
+
+
+@app.put("/api/office/{agent_id}")
+def api_office_set_look(agent_id: str, body: OfficeLook):
+    am.get_agent(agent_id)  # 404 for an unknown agent
+    return office.set_look(agent_id, body.model_dump())
 
 
 @app.get("/api/browse")

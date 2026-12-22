@@ -94,6 +94,16 @@ O botão **Início avançado** roda o script com outros parâmetros salvos no ag
 O Email-Agent lê o Gmail por IMAP em **modo somente leitura**: nada é marcado como lido,
 movido ou apagado. Detalhes em [modules/Email-Agent/README.md](modules/Email-Agent/README.md).
 
+### Aba Escritório
+
+Cada agente é um bonequinho num escritório em pixel art.
+
+- **Rodando:** senta na mesa e digita; o balão mostra a última linha útil do log.
+- **Parado:** passeia, toma café, senta no sofá; o balão diz há quanto tempo terminou.
+- **Com erro:** fica na mesa com o notebook soltando fumaça; o balão mostra o erro.
+- Clique no boneco (ou no balão) para iniciar, parar, ver o log ou **Personalizar**: pele, cabelo,
+  roupa, óculos, chapéu, acessório e cores, com o botão **Randomizar**.
+
 ### Google Agenda (opcional)
 
 A aba Tarefas pode enviar as tarefas com data para uma agenda própria no Google Agenda.
@@ -110,6 +120,7 @@ que você usa o painel:
 |---|---|
 | `backend/agents.json`, `tasks.json`, `commands.json`, `email.json` | Agentes, tarefas, comandos e ligação da aba E-mails |
 | `backend/google_client.json`, `google_token.json` | Credencial e login do Google Agenda |
+| `backend/office.json` | Visual dos bonecos da aba Escritório |
 | `logs/` | Saída dos agentes |
 | `modules/Email-Agent/accounts.json` | Apelido, e-mail e cor de cada conta (sem senha) |
 | `modules/Email-Agent/filtros.json`, `perfil.txt` | Seus filtros e seu perfil |
@@ -222,6 +233,8 @@ Cor do selo: 🔴 vermelho = agentes com erro · 🟢 verde = agentes rodando ·
 | GET | `/api/commands` | Comandos salvos (com os parâmetros encontrados) |
 | POST | `/api/commands` | Salva: `name`, `command`, `shell`, `description`, `cwd`, `agent_id` |
 | PATCH / DELETE | `/api/commands/{id}` | Edita / exclui |
+| GET | `/api/office` | Visuais salvos dos bonecos |
+| PUT | `/api/office/{id}` | Salva o visual do boneco de um agente |
 
 ### Segurança
 
@@ -253,6 +266,7 @@ AgentsDashboard/
 ```powershell
 venv\Scripts\python -m pip install -r requirements-dev.txt
 venv\Scripts\python -m pytest backend\tests -q
+node --test frontend/tests/office.test.mjs
 ```
 
 ```powershell

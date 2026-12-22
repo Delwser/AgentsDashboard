@@ -7,6 +7,7 @@ import { TerminalPage, openAgentTerminal } from './terminal.js';
 import { EmailPage } from './emails.js';
 import { PersonalizePage } from './personalize.js';
 import { TasksPage } from './tasks.js';
+import { OfficePage } from './office.js';
 import { confirmDialog } from './dialogs.js';
 import {
   esc, fmtDate, fmtDuration, fmtAgo, fmtMem, parseDate, statusLabel, sparkline, copyText,
@@ -25,6 +26,7 @@ const state = {
   termPage: null,       // TerminalPage while the terminal view is open
   emailPage: null,      // EmailPage while the e-mails view is open
   tasksPage: null,      // TasksPage while the Tarefas view is open
+  officePage: null,     // OfficePage while the Escritório view is open
   busy: new Set(),      // "id:action" in flight
 };
 const HISTORY_POINTS = 90; // 3 min at one update every 2 s
@@ -87,6 +89,7 @@ function applyAgents(list) {
   renderSidebar();
   updateMain();
   state.emailPage?.onAgents(state.agents);
+  state.officePage?.onAgents(state.agents);
 }
 
 // ── Header summary ────────────────────────────────────────────────────────────
@@ -148,6 +151,7 @@ function parseRoute() {
   const t = location.hash.match(/^#\/terminal(?:\/([\w-]+))?/);
   if (t) return { view: 'terminal', id: null, termId: t[1] || null };
   if (/^#\/emails\b/.test(location.hash)) return { view: 'emails', id: null };
+  if (/^#\/escritorio\b/.test(location.hash)) return { view: 'escritorio', id: null };
   if (/^#\/personalizar\b/.test(location.hash)) return { view: 'personalizar', id: null };
   const tk = location.hash.match(/^#\/tarefas(?:\/([\w-]+))?/);
   if (tk) return { view: 'tarefas', id: null, taskId: tk[1] || null };
@@ -176,10 +180,12 @@ function onRoute() {
   state.emailPage = null;
   state.tasksPage?.destroy();
   state.tasksPage = null;
+  state.officePage?.destroy();
+  state.officePage = null;
   main().scrollTop = 0;
-  const nav = ['terminal', 'emails', 'personalizar', 'tarefas'].includes(state.route.view) ? state.route.view : 'agents';
+  const nav = ['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio'].includes(state.route.view) ? state.route.view : 'agents';
   document.querySelectorAll('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.nav === nav));
-  main().classList.toggle('main-flush', state.route.view === 'terminal');
+  main().classList.toggle('main-flush', ['terminal', 'escritorio'].includes(state.route.view));
   renderSidebar();
   mountMain();
 }
@@ -199,6 +205,15 @@ function mountMain() {
   if (view === 'tarefas') {
     main().dataset.mounted = 'tarefas';
     state.tasksPage = new TasksPage(main(), { initialId: state.route.taskId });
+    return;
+  }
+  if (view === 'escritorio') {
+    main().dataset.mounted = 'escritorio';
+    state.officePage = new OfficePage(main(), {
+      agents: () => state.agents,
+      loaded: () => state.loaded,
+      actionButtons: a => actionButtons(a, { compact: true }),
+    });
     return;
   }
   if (view === 'personalizar') {
@@ -229,7 +244,7 @@ function mountMain() {
 function updateMain() {
   const { view, id } = state.route;
   const mounted = main().dataset.mounted;
-  if (['terminal', 'emails', 'personalizar', 'tarefas'].includes(view)) return; // these pages update themselves (or need no live data)
+  if (['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio'].includes(view)) return; // these pages update themselves (or need no live data)
   if (view === 'agent') {
     const agent = state.byId.get(id);
     if (mounted !== `agent:${id}` || !agent) return mountMain();

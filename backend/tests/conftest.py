@@ -82,6 +82,14 @@ def isolated_tasks(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_office(tmp_path, monkeypatch):
+    """Every test gets its own office.json."""
+    import office
+    monkeypatch.setattr(office, "OFFICE_FILE", tmp_path / "office.json")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def isolated_gcal(tmp_path, monkeypatch):
     """Google sync files live in the test's folder; no real login, no thread."""
     import gcal_sync

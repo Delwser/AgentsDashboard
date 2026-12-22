@@ -13,7 +13,7 @@ async function request(path, options = {}) {
     let msg = data?.detail ?? `Erro ${r.status}`;
     // FastAPI validation errors come as a list
     if (Array.isArray(msg)) msg = msg.map(d => d.msg).join('; ');
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: r.status });
   }
   return data;
 }
@@ -31,6 +31,11 @@ export const api = {
   logsDownloadUrl: id => `${API}/agents/${id}/logs/download`,
   browse: (path = '') => request(`/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   inspect: folder => request(`/inspect?folder=${encodeURIComponent(folder)}`),
+};
+
+export const officeApi = {
+  looks: () => request('/office'),
+  saveLook: (id, look) => request(`/office/${id}`, { method: 'PUT', body: json(look) }),
 };
 
 export const taskApi = {

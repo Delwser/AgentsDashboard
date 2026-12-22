@@ -9,6 +9,7 @@ backend/agents.json
 backend/commands.json
 backend/email.json
 backend/tasks.json
+backend/office.json
 backend/gcal.json
 backend/google_client.json
 backend/google_token.json
