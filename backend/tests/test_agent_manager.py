@@ -148,3 +148,13 @@ def test_api_start_advanced_and_bulk_use_the_right_mode(argv_agent, tmp_path):
     assert wait_for(lambda: _argv(argv_agent) is not None)
     assert _argv(argv_agent) == ["--resumo"]
     assert client.patch("/api/agents/a1", json={"default_start": "outro"}).status_code == 422
+
+
+def test_agent_says_whether_it_has_its_own_environment(argv_agent, tmp_path, monkeypatch):
+    import paths
+    a = am.create_agent("a1", "A", str(argv_agent), "run.py")
+    assert a["own_env"] is False
+    monkeypatch.setattr(am, "find_agent_python", lambda folder, fresh=False: str(tmp_path / "v" / "python.exe"))
+    assert am.get_agent("a1")["own_env"] is True
+    monkeypatch.setattr(am, "find_agent_python", lambda folder, fresh=False: paths.PYTHON)
+    assert am.get_agent("a1")["own_env"] is False

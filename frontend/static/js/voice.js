@@ -1,0 +1,263 @@
+// Microphone button in the top bar and the "Voz" page (#/voz).
+import { voiceApi } from './api.js';
+import { icon } from './icons.js';
+import { toast } from './toast.js';
+import { esc } from './util.js';
+import { micView, testResult } from './voice-view.js';
+
+export class VoiceButton {
+  constructor(root) {
+    this.root = root;
+    this.btn = root.querySelector('#btn-mic');
+    this.view = null;
+    this.btn.addEventListener('click', () => this._click());
+  }
+
+  onVoice(v) {
+    this.view = micView(v);
+    this.root.hidden = !this.view;
+    if (!this.view) return;
+    const { cls, icon: name, title } = this.view;
+    this.btn.className = `btn btn-icon btn-ghost mic mic-${cls}`;
+    this.btn.title = title;
+    this.btn.setAttribute('aria-label', title);
+    if (this.btn.dataset.shown !== name) {
+      this.btn.dataset.shown = name;
+      this.btn.innerHTML = icon(name, 18);
+    }
+  }
+
+  async _click() {
+    const action = this.view?.action;
+    if (action === 'settings') { location.hash = '#/voz'; return; }
+    try {
+      if (action === 'listen') await voiceApi.listen();
+      if (action === 'cancel') await voiceApi.cancel();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+}
+
+export class VoicePage {
+  constructor(root, { agents, voice }) {
+    this.agents = agents;
+    this.v = voice();
+    this.rowsKey = null;
+    root.innerHTML = this._html();
+    this.el = root.querySelector('.page-voice');
+    this.el.addEventListener('click', e => this._onClick(e));
+    this.el.addEventListener('change', e => this._onChange(e));
+    this._sync();
+    this._load();
+  }
+
+  destroy() { this.gone = true; }
+
+  onVoice(v) { this.v = v; this._sync(); }
+
+  onAgents() { this._rows(); }
+
+  async _load() {
+    try {
+      const v = await voiceApi.get();
+      if (!this.gone) this.onVoice(v);
+    } catch (e) {
+      if (this.gone) return;
+      this.el.querySelector('[data-missing]').hidden = false;
+      this.el.querySelector('[data-missing] p').textContent = e.status === 404
+        ? 'Reinicie o painel para carregar a parte da voz.' : e.message;
+    }
+  }
+
+  _html() {
+    return `<div class="page page-voice">
+      <div class="page-head">
+        <div>
+          <h1>Voz</h1>
+          <p>Fale para iniciar um agente. O reconhecimento roda neste PC: nenhum áudio é gravado nem enviado.</p>
+        </div>
+      </div>
+
+      <section class="panel" data-missing hidden>
+        <div class="panel-head"><h2>${icon('download', 15)} Falta instalar</h2></div>
+        <div class="vz-body">
+          <p>Abra a pasta do painel, dê dois cliques em <b>instalar_voz.bat</b> e, quando terminar, recarregue esta
+            página. O download é de cerca de 500 MB, uma vez só.</p>
+        </div>
+      </section>
+
+      <p class="vz-alert" data-alert role="alert" hidden></p>
+
+      <div data-main hidden>
+        <div class="vz-cols">
+          <section class="panel">
+            <div class="panel-head"><h2>${icon('mic', 15)} Escuta</h2></div>
+            <div class="vz-body">
+              <label class="switch-row">
+                <span><strong>Usar voz</strong><small>Liga o botão de microfone no topo. O microfone só abre quando você clica.</small></span>
+                <input type="checkbox" class="switch" data-set="enabled" />
+              </label>
+              <label class="switch-row">
+                <span><strong>Ativação por voz</strong><small>Deixa o microfone sempre ligado, esperando o nome:
+                  “<b data-name></b>, iniciar o email”. Funciona até com o navegador fechado.</small></span>
+                <input type="checkbox" class="switch" data-set="wake" />
+              </label>
+              <div class="field"><label for="vz-name">Nome para chamar</label>
+                <input class="input" id="vz-name" data-set="name" maxlength="20" autocomplete="off" spellcheck="false" />
+                <small class="vz-err" data-err="name" role="alert"></small></div>
+              <div class="field"><label for="vz-mic">Microfone</label>
+                <select class="input" id="vz-mic" data-set="mic"></select>
+                <small class="vz-err" data-err="mic" role="alert"></small></div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h2>${icon('wave', 15)} Resposta</h2></div>
+            <div class="vz-body">
+              <div class="field"><label for="vz-voice">Voz</label>
+                <select class="input" id="vz-voice" data-set="voice"></select>
+                <small class="vz-err" data-err="voice" role="alert"></small></div>
+              <div class="field"><label for="vz-volume">Volume <output data-volume></output></label>
+                <input type="range" id="vz-volume" data-set="volume" min="0" max="100" step="5" />
+                <small class="vz-err" data-err="volume" role="alert"></small></div>
+              <button type="button" class="btn" data-do="sample">${icon('play', 14)} Ouvir</button>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('bot', 15)} Agentes</h2></div>
+          <div class="vz-body">
+            <p class="hint">O apelido é um jeito mais curto de chamar. Sem apelido, use o nome do agente. Com a confirmação ligada, só inicia depois de um “sim”.</p>
+            <div class="vz-agents" data-agents></div>
+          </div>
+        </section>
+
+        <div class="vz-cols">
+          <section class="panel">
+            <div class="panel-head"><h2>${icon('sparkles', 15)} Testar</h2></div>
+            <div class="vz-body">
+              <p class="hint">Fale uma frase para ver o que seria feito. Nada é iniciado.</p>
+              <button type="button" class="btn btn-primary" data-do="test">${icon('mic', 14)} <span>Falar</span></button>
+              <div class="vz-test" data-test aria-live="polite"></div>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>${icon('repeat', 15)} Últimos comandos</h2></div>
+            <div class="vz-body"><div class="vz-history" data-history></div></div>
+          </section>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /** Show the snapshot, leaving alone the field being edited. */
+  _sync() {
+    const v = this.v;
+    if (!v) return;
+    const q = s => this.el.querySelector(s);
+    q('[data-missing]').hidden = v.installed;
+    q('[data-main]').hidden = !v.installed;
+    q('[data-alert]').hidden = !v.error;
+    q('[data-alert]').textContent = v.error?.msg ?? '';
+    q('[data-name]').textContent = v.name;
+    q('[data-volume]').textContent = `${v.volume}%`;
+    this._options(q('#vz-mic'), [['', 'Padrão do Windows'], ...v.mics.map(m => [m, m])], v.mic, v.mics.length);
+    this._options(q('#vz-voice'), v.voices.map(m => [m, m]), v.voice, v.voices.length);
+    for (const el of this.el.querySelectorAll('[data-set]')) {
+      if (el.type === 'checkbox') el.checked = v[el.dataset.set];
+      else if (el !== document.activeElement) el.value = v[el.dataset.set];
+    }
+    q('[data-set="wake"]').disabled = !v.enabled;
+    const ready = v.enabled && ['idle', 'waiting'].includes(v.state);
+    q('[data-do="sample"]').disabled = !ready;
+    const test = q('[data-do="test"]');
+    test.disabled = !ready;
+    test.querySelector('span').textContent = { hearing: 'Ouvindo…', thinking: 'Entendendo…' }[v.state] ?? 'Falar';
+    q('[data-test]').innerHTML = !v.enabled ? '<p class="hint">Ligue “Usar voz” para testar.</p>'
+      : v.test ? `${v.test.text ? `<p>Ouvi: “${esc(v.test.text)}”</p>` : ''}<p><b>${esc(testResult(v.test))}</b></p>` : '';
+    q('[data-history]').innerHTML = v.history.length
+      ? v.history.map(h => `<div class="vz-row"><time>${esc(h.at)}</time><span>“${esc(h.heard)}”</span><b>${esc(h.did)}</b></div>`).join('')
+      : '<p class="hint">Nada ainda. A lista some quando o painel é reiniciado.</p>';
+    this._rows();
+  }
+
+  /** `found`: the list came from the voice process (it is empty while the voice is off). */
+  _options(sel, options, value, found) {
+    if (sel === document.activeElement) return;
+    if (value && !options.some(([k]) => k === value)) options.push([value, found ? `${value} (não encontrado)` : value]);
+    const html = options.map(([k, label]) => `<option value="${esc(k)}">${esc(label)}</option>`).join('');
+    if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  }
+
+  _rows() {
+    if (!this.v) return;
+    const box = this.el.querySelector('[data-agents]');
+    const agents = this.agents();
+    const key = JSON.stringify(agents.map(a => [a.id, a.name]));
+    if (key !== this.rowsKey) {
+      this.rowsKey = key;
+      box.innerHTML = agents.length ? agents.map(a => `
+        <div class="vz-agent" data-agent="${esc(a.id)}">
+          <strong>${esc(a.name)}</strong>
+          <span><input class="input" data-nick maxlength="40" placeholder="Apelido" autocomplete="off" spellcheck="false"
+            aria-label="Apelido de ${esc(a.name)}" /><small class="vz-err" role="alert"></small></span>
+          <label class="vz-confirm"><input type="checkbox" class="switch" data-confirm /> Pedir confirmação</label>
+        </div>`).join('') : '<p class="hint">Nenhum agente cadastrado ainda.</p>';
+    }
+    for (const row of box.querySelectorAll('[data-agent]')) {
+      const s = this.v.agents[row.dataset.agent] ?? { nick: '', confirm: false };
+      const nick = row.querySelector('[data-nick]');
+      // A refused nickname stays on screen next to the reason, until it is fixed.
+      if (nick !== document.activeElement && !row.classList.contains('is-bad')) nick.value = s.nick;
+      row.querySelector('[data-confirm]').checked = s.confirm;
+    }
+  }
+
+  async _onChange(e) {
+    const row = e.target.closest('[data-agent]');
+    if (row) return this._saveAgent(row, e.target);
+    const field = e.target.dataset.set;
+    if (!field) return;
+    const el = e.target;
+    const err = this.el.querySelector(`[data-err="${field}"]`);
+    const value = el.type === 'checkbox' ? el.checked : field === 'volume' ? Number(el.value) : el.value;
+    if (err) err.textContent = '';
+    try {
+      this._done(await voiceApi.set({ [field]: value }));
+    } catch (ex) {
+      if (err) err.textContent = ex.message; else toast(ex.message, 'error');
+      if (el.type === 'checkbox') el.checked = !el.checked;
+    }
+  }
+
+  async _saveAgent(row, target) {
+    const nick = row.querySelector('[data-nick]');
+    const confirm = row.querySelector('[data-confirm]');
+    const saved = this.v.agents[row.dataset.agent]?.nick ?? '';
+    const err = row.querySelector('.vz-err');
+    // Switching the confirmation must work even with a refused nickname on screen.
+    const sent = target === confirm && row.classList.contains('is-bad') ? saved : nick.value;
+    try {
+      const v = await voiceApi.setAgent(row.dataset.agent, { nick: sent, confirm: confirm.checked });
+      if (sent === nick.value) { err.textContent = ''; row.classList.remove('is-bad'); }
+      this._done(v);
+    } catch (ex) {
+      err.textContent = ex.message;
+      if (target === confirm) confirm.checked = !confirm.checked; else row.classList.add('is-bad');
+    }
+  }
+
+  _done(v) { if (!this.gone) this.onVoice(v); }
+
+  async _onClick(e) {
+    const what = e.target.closest('[data-do]')?.dataset.do;
+    if (!what) return;
+    try {
+      this._done(await (what === 'test' ? voiceApi.listen(true) : voiceApi.sample()));
+    } catch (ex) {
+      toast(ex.message, 'error');
+    }
+  }
+}

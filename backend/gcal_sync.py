@@ -16,15 +16,14 @@ import json
 import os
 import threading
 import time
-from pathlib import Path
 
+import paths
 import tasks
 from gcal_events import TIMEZONE, event_body, should_have_event
 
-BACKEND = Path(__file__).resolve().parent
-CONFIG_FILE = BACKEND / "gcal.json"
-TOKEN_FILE = BACKEND / "google_token.json"
-CLIENT_FILE = BACKEND / "google_client.json"
+CONFIG_FILE = paths.DATA / "gcal.json"
+TOKEN_FILE = paths.DATA / "google_token.json"
+CLIENT_FILE = paths.DATA / "google_client.json"
 
 SCOPES = ["https://www.googleapis.com/auth/calendar.app.created"]
 CALENDAR_NAME = "Tarefas do painel"
@@ -87,6 +86,16 @@ def _update_config(**changes) -> dict:
         return cfg
 
 
+def _client_file() -> str:
+    return str(CLIENT_FILE) if paths.PROGRAM else "backend/google_client.json"
+
+
+def _guide() -> str:
+    """The program does not bring the docs folder."""
+    doc = "docs/google-agenda.md"
+    return f"https://github.com/Delwser/AgentsDashboard/blob/main/{doc}" if paths.PROGRAM else doc
+
+
 def status() -> dict:
     cfg = _load_config()
     configured, connected = CLIENT_FILE.exists(), TOKEN_FILE.exists()
@@ -108,7 +117,8 @@ def status() -> dict:
     else:
         state = "ok"
     return {"configured": configured, "connected": connected, "enabled": bool(cfg["enabled"]),
-            "state": state, "last_sync": cfg["last_sync"], "error": _runtime["error"], "pending": pending}
+            "state": state, "last_sync": cfg["last_sync"], "error": _runtime["error"], "pending": pending,
+            "client_file": _client_file(), "guide": _guide()}
 
 
 def set_enabled(on: bool) -> dict:
@@ -122,7 +132,7 @@ def set_enabled(on: bool) -> dict:
 
 def start_connect() -> dict:
     if not CLIENT_FILE.exists():
-        raise Invalid("Falta o arquivo backend/google_client.json (veja docs/google-agenda.md)")
+        raise Invalid(f"Falta o arquivo {_client_file()} (veja {_guide()})")
     with _lock:
         if not _runtime["connecting"]:
             _runtime.update(connecting=True, error="")

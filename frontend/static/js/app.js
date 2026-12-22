@@ -8,7 +8,10 @@ import { EmailPage } from './emails.js';
 import { PersonalizePage } from './personalize.js';
 import { TasksPage } from './tasks.js';
 import { OfficePage } from './office.js';
+import { VoiceButton, VoicePage } from './voice.js';
 import { confirmDialog } from './dialogs.js';
+import { initProgram } from './program.js';
+import { LibsBox } from './libs.js';
 import {
   esc, fmtDate, fmtDuration, fmtAgo, fmtMem, parseDate, statusLabel, sparkline, copyText,
 } from './util.js';
@@ -23,10 +26,13 @@ const state = {
   search: '',
   route: { view: 'overview', id: null },
   viewer: null,         // LogViewer of the open agent
+  libs: null,           // LibsBox of the open agent
   termPage: null,       // TerminalPage while the terminal view is open
   emailPage: null,      // EmailPage while the e-mails view is open
   tasksPage: null,      // TasksPage while the Tarefas view is open
   officePage: null,     // OfficePage while the Escritório view is open
+  voicePage: null,      // VoicePage while the Voz view is open
+  voice: null,          // last /api/voice snapshot; null while the server has none
   busy: new Set(),      // "id:action" in flight
 };
 const HISTORY_POINTS = 90; // 3 min at one update every 2 s
@@ -50,6 +56,7 @@ function connect() {
   ws.onmessage = e => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'agents_update') applyAgents(msg.agents);
+    if (msg.type === 'voice') applyVoice(msg);
   };
   ws.onclose = () => {
     clearInterval(ws._ping);
@@ -57,6 +64,14 @@ function connect() {
     setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 10000);
   };
+}
+
+let voiceButton = null;
+function applyVoice(snapshot) {
+  state.voice = snapshot;
+  voiceButton ??= new VoiceButton($('#voice-ctl'));
+  voiceButton.onVoice(snapshot);
+  state.voicePage?.onVoice(snapshot);
 }
 
 function setConn(online) {
@@ -90,6 +105,7 @@ function applyAgents(list) {
   updateMain();
   state.emailPage?.onAgents(state.agents);
   state.officePage?.onAgents(state.agents);
+  state.voicePage?.onAgents();
 }
 
 // ── Header summary ────────────────────────────────────────────────────────────
@@ -152,6 +168,7 @@ function parseRoute() {
   if (t) return { view: 'terminal', id: null, termId: t[1] || null };
   if (/^#\/emails\b/.test(location.hash)) return { view: 'emails', id: null };
   if (/^#\/escritorio\b/.test(location.hash)) return { view: 'escritorio', id: null };
+  if (/^#\/voz\b/.test(location.hash)) return { view: 'voz', id: null };
   if (/^#\/personalizar\b/.test(location.hash)) return { view: 'personalizar', id: null };
   const tk = location.hash.match(/^#\/tarefas(?:\/([\w-]+))?/);
   if (tk) return { view: 'tarefas', id: null, taskId: tk[1] || null };
@@ -174,6 +191,8 @@ function onRoute() {
   }
   state.viewer?.destroy();
   state.viewer = null;
+  state.libs?.destroy();
+  state.libs = null;
   state.termPage?.destroy();
   state.termPage = null;
   state.emailPage?.destroy();
@@ -182,8 +201,10 @@ function onRoute() {
   state.tasksPage = null;
   state.officePage?.destroy();
   state.officePage = null;
+  state.voicePage?.destroy();
+  state.voicePage = null;
   main().scrollTop = 0;
-  const nav = ['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio'].includes(state.route.view) ? state.route.view : 'agents';
+  const nav = ['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio', 'voz'].includes(state.route.view) ? state.route.view : 'agents';
   document.querySelectorAll('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.nav === nav));
   main().classList.toggle('main-flush', ['terminal', 'escritorio'].includes(state.route.view));
   renderSidebar();
@@ -216,6 +237,11 @@ function mountMain() {
     });
     return;
   }
+  if (view === 'voz') {
+    main().dataset.mounted = 'voz';
+    state.voicePage = new VoicePage(main(), { agents: () => state.agents, voice: () => state.voice });
+    return;
+  }
   if (view === 'personalizar') {
     main().dataset.mounted = 'personalizar';
     new PersonalizePage(main()); // listens on its own page element, replaced on the next route
@@ -232,6 +258,7 @@ function mountMain() {
       isRunning: () => state.byId.get(id)?.status === 'running',
     });
     state.viewer.start();
+    state.libs = new LibsBox(main().querySelector('#d-libs'), agent.folder);
     updateDetail(agent);
   } else {
     main().innerHTML = overviewHTML();
@@ -244,7 +271,7 @@ function mountMain() {
 function updateMain() {
   const { view, id } = state.route;
   const mounted = main().dataset.mounted;
-  if (['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio'].includes(view)) return; // these pages update themselves (or need no live data)
+  if (['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio', 'voz'].includes(view)) return; // these pages update themselves (or need no live data)
   if (view === 'agent') {
     const agent = state.byId.get(id);
     if (mounted !== `agent:${id}` || !agent) return mountMain();
@@ -357,6 +384,7 @@ function detailHTML(a) {
       </div>
 
       <div class="banner banner-err" id="d-banner" hidden></div>
+      <div id="d-libs"></div>
 
       <div class="metric-row">
         <div class="metric">
@@ -453,13 +481,12 @@ function updateDetail(a) {
   ].filter(Boolean).join(' · ') || (running ? 'sem subprocessos' : ''));
 
   // Info list
-  const usesVenv = a.python && !/AgentsDashboard[\\/]venv/i.test(a.python);
   set('d-info', [
     infoRow('Pasta', `<span class="mono">${esc(a.folder)}</span>`, a.folder),
     infoRow('Script', `<span class="mono">${esc(a.script)}</span>`),
     infoRow('Argumentos', a.args ? `<span class="mono">${esc(a.args)}</span>` : '<span class="muted">nenhum</span>'),
     infoRow('Python', `<span class="mono">${esc(a.python || '—')}</span>
-      <span class="badge ${usesVenv ? 'badge-ok' : 'badge-muted'}">${usesVenv ? 'venv do agente' : 'Python do dashboard'}</span>`, a.python),
+      <span class="badge ${a.own_env ? 'badge-ok' : 'badge-muted'}">${a.own_env ? 'venv do agente' : 'Python do dashboard'}</span>`, a.python),
     infoRow('Reinício automático', a.auto_restart ? '<span class="t-ok">Ativado</span>' : '<span class="muted">Desativado</span>'),
     infoRow('Iniciar com o painel', a.start_with_panel ? '<span class="t-ok">Sim</span>' : '<span class="muted">Não</span>'),
     infoRow('Início avançado', a.advanced_args ? `<span class="mono">${esc(a.advanced_args)}</span>` : '<span class="muted">não definido</span>'),
@@ -611,7 +638,7 @@ async function deleteAgent(id) {
 }
 
 // ── Agent form (create / edit) ───────────────────────────────────────────────
-const form = { editing: null, folder: '', script: '' };
+const form = { editing: null, folder: '', script: '', libs: null };
 
 function openForm(agent = null) {
   form.editing = agent?.id || null;
@@ -627,6 +654,8 @@ function openForm(agent = null) {
   $('#f-autostart').checked = !!agent?.start_with_panel;
   $('#f-adv').value = agent?.advanced_args || '';
   $('#f-default').value = agent?.default_start || 'normal';
+  form.libs?.destroy();
+  form.libs = null;
   $('#agent-form').querySelectorAll('.invalid').forEach(el => el.classList.remove('invalid'));
 
   new FilePicker($('#f-picker'), {
@@ -647,6 +676,10 @@ function openForm(agent = null) {
 async function updateTarget() {
   const path = $('#f-target-path');
   const py = $('#f-python');
+  if (form.libs?.folder !== (form.script && form.folder)) {
+    form.libs?.destroy();
+    form.libs = form.script ? new LibsBox($('#f-libs'), form.folder, { onDone: updateTarget }) : null;
+  }
   if (!form.script) {
     $('#f-target').classList.remove('chosen');
     path.textContent = 'Nenhum script selecionado — escolha um arquivo .py acima';
@@ -665,7 +698,7 @@ async function updateTarget() {
       py.innerHTML = `${icon('alert', 13)}<span>O venv <span class="mono">${esc(info.broken_venv.path)}</span> está quebrado
         (aponta para <span class="mono">${esc(info.broken_venv.home)}</span>, que não existe). Vai usar o Python do dashboard — recrie o venv do agente.</span>`;
     } else {
-      py.innerHTML = `${icon('info', 13)}<span>Nenhum venv na pasta — vai usar o Python do dashboard. As dependências do agente precisam estar instaladas nele.</span>`;
+      py.innerHTML = `${icon('info', 13)}<span>Nenhum venv na pasta — vai usar o Python do dashboard. Se ela tiver um requirements.txt, dá para instalar as bibliotecas do agente aqui.</span>`;
     }
     py.className = `hint ${info.venv ? 't-ok' : 't-warn'}`;
   } catch {
@@ -867,5 +900,6 @@ setInterval(tickClocks, 1000);
 refreshTaskBadge();
 setInterval(refreshTaskBadge, 60_000);
 window.addEventListener('taskschange', refreshTaskBadge);
+api.app().then(info => { if (info.program) initProgram(info); }).catch(() => {});
 // Fallback in case the WebSocket is slow to connect
 api.list().then(list => { if (!state.loaded) applyAgents(list); }).catch(() => {});

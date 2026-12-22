@@ -98,3 +98,19 @@ def isolated_gcal(tmp_path, monkeypatch):
     monkeypatch.setattr(gcal_sync, "CLIENT_FILE", tmp_path / "google_client.json")
     gcal_sync._runtime.update(connecting=False, offline=False, reauth=False)
     yield
+
+
+@pytest.fixture(autouse=True)
+def isolated_voice(tmp_path, monkeypatch):
+    """Every test gets its own voice.json."""
+    import voice_config
+    monkeypatch.setattr(voice_config, "VOICE_FILE", tmp_path / "voice.json")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def isolated_program(tmp_path, monkeypatch):
+    """Every test gets its own programa.json."""
+    import program
+    monkeypatch.setattr(program, "SETTINGS_FILE", tmp_path / "programa.json")
+    yield

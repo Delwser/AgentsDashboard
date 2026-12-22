@@ -5,6 +5,7 @@ import { taskApi } from './api.js';
 import { icon, hydrateIcons } from './icons.js';
 import { toast } from './toast.js';
 import { confirmDialog } from './dialogs.js';
+import { gcalSteps } from './gcal-steps.js';
 import { esc } from './util.js';
 
 const GROUPS = [
@@ -672,14 +673,7 @@ export class TasksPage {
       reauth: 'O login do Google expirou.',
     }[st.state] || '';
     const dot = { ok: 'running', syncing: 'starting', connecting: 'starting', offline: 'crashed', reauth: 'crashed' }[st.state] || 'stopped';
-    const steps = st.state === 'no_client' ? `
-      <ol class="tk-steps">
-        <li>Crie um projeto no Google Cloud e ative a Google Calendar API.</li>
-        <li>Crie um ID do cliente OAuth do tipo "App para computador".</li>
-        <li>Baixe o JSON e salve como <code>backend/google_client.json</code>.</li>
-        <li>Publique o app como "Em produção" e volte aqui para conectar.</li>
-      </ol>
-      <p class="hint">${icon('info', 13)}<span>Guia completo, passo a passo: <code>docs/google-agenda.md</code></span></p>` : '';
+    const steps = st.state === 'no_client' ? gcalSteps(st) : '';
     const connect = ['disconnected', 'reauth'].includes(st.state)
       ? `<button type="button" class="btn btn-primary btn-sm" data-gcal-connect>${icon('external', 14)} ${st.state === 'reauth' ? 'Reconectar conta Google' : 'Conectar'}</button>` : '';
     const clear = st.connected

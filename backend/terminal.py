@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
-import sys
 import threading
 import time
 import uuid
@@ -20,6 +19,7 @@ from typing import Dict, Optional, Set
 from winpty import PtyProcess
 
 import agent_manager as am
+import paths
 
 MAX_SESSIONS = 12
 SCROLLBACK_CHARS = 300_000  # replayed when a page (re)attaches
@@ -82,7 +82,7 @@ def available_shells() -> list:
     bash = _find(r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe")
     if bash:
         shells.append({"id": "bash", "name": "Git Bash", "argv": [bash, "--login", "-i"]})
-    shells.append({"id": "python", "name": "Python", "argv": [sys.executable, "-q"]})
+    shells.append({"id": "python", "name": "Python", "argv": [paths.PYTHON, "-q"]})
     return shells
 
 
@@ -94,8 +94,7 @@ def _shell(shell_id: str) -> dict:
 
 
 def default_cwd() -> str:
-    # The folder that holds the dashboard (e.g. C:\Projetos), where the projects live.
-    return str(Path(__file__).resolve().parent.parent.parent)
+    return paths.DEFAULT_CWD
 
 
 # ─── Session ──────────────────────────────────────────────────────────────────
@@ -239,7 +238,7 @@ def create(shell_id: str = "powershell", cwd: str = "", agent_id: str = "",
         scripts = Path(python).parent
         env["PATH"] = str(scripts) + os.pathsep + env.get("PATH", "")
         env["VIRTUAL_ENV"] = str(scripts.parent)
-        if python != sys.executable:
+        if python != paths.PYTHON:
             banner = f"\x1b[90m[venv do agente ativo: {scripts.parent}]\x1b[0m\r\n"
         else:
             broken = am.broken_venv(agent["folder"])

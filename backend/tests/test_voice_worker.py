@@ -1,0 +1,319 @@
+"""The listening loop with fake microphone, recognizer and speaker (no voice library needed).
+
+A block is one character: "." is silence, anything else is speech."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import voice_worker as vw
+
+BACKEND = Path(vw.__file__).parent
+
+
+def speech(blocks):
+    loud = [i for i, b in enumerate(blocks) if b != "."]
+    return (loud[0] * vw.BLOCK_S, (loud[-1] + 1) * vw.BLOCK_S) if loud else None
+
+
+class Clock:
+    now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class FakeMic:
+    def __init__(self, clock):
+        self.clock, self.blocks, self.is_open, self.fail, self.log = clock, [], False, None, []
+
+    def open(self, name):
+        if self.fail:
+            raise vw.MicError(self.fail)
+        self.is_open = True
+        self.log.append(f"open {name}".strip())
+
+    def close(self):
+        if self.is_open:
+            self.log.append("close")
+        self.is_open = False
+
+    def read(self):
+        if self.fail:
+            raise vw.MicError(self.fail)
+        self.clock.now += vw.BLOCK_S
+        return self.blocks.pop(0) if self.blocks else "."
+
+    def drain(self):
+        self.log.append("drain")
+        self.blocks.clear()
+
+
+class FakeSpeaker:
+    def __init__(self, log):
+        self.log, self.fail, self.during = log, None, lambda: None
+
+    def beep(self, volume):
+        self.log.append("beep")
+
+    def say(self, text, voice, volume):
+        self.during()
+        if self.fail:
+            raise vw.VoiceError(self.fail)
+        self.log.append(f"say {text} [{voice} {volume}]")
+
+
+class Rig:
+    def __init__(self):
+        self.clock, self.sent = Clock(), []
+        self.mic = FakeMic(self.clock)
+        self.speaker = FakeSpeaker(self.mic.log)
+        self.loop = vw.Loop(self.mic, lambda blocks, hints: f"{''.join(blocks).strip('.')}|{hints}",
+                            self.speaker, self.sent.append, vw.Segmenter(speech), clock=self.clock, idle_wait=0)
+        self.cmd("config", wake=False, mic="", voice="Daniel", volume=80, hints="H")
+
+    def cmd(self, name, **fields):
+        self.loop.inbox.put({"cmd": name, **fields})
+        self.loop.step()
+
+    def run(self, seconds):
+        end = self.clock.now + seconds
+        while self.clock.now < end:
+            before = self.clock.now
+            self.loop.step()
+            if self.clock.now == before:
+                self.clock.now += vw.BLOCK_S  # microphone closed: only time goes by
+
+    def events(self, kind):
+        return [e for e in self.sent if e["ev"] == kind]
+
+    def states(self):
+        return [e["state"] for e in self.events("state")]
+
+
+@pytest.fixture
+def rig():
+    return Rig()
+
+
+def feed(seg, text):
+    return [out for out in (seg.feed(b) for b in text) if out is not None]
+
+
+def test_segmenter_cuts_on_silence_and_keeps_the_edges():
+    out = feed(vw.Segmenter(speech), "." * 20 + "aaaa" + "." * 4 + "bb" + "." * 6)
+    assert ["".join(x) for x in out] == ["...aaaa....bb..."]
+
+
+def test_segmenter_splits_two_sentences():
+    out = feed(vw.Segmenter(speech), "aaa" + "." * 8 + "bbb" + "." * 8)
+    assert ["".join(x).strip(".") for x in out] == ["aaa", "bbb"]
+
+
+def test_segmenter_never_grows_past_the_model_window():
+    out = feed(vw.Segmenter(speech), "a" * 200)
+    assert len(out) == 2 and all(len(x) <= vw.MAX_S / vw.BLOCK_S for x in out)
+
+
+def test_microphone_is_closed_until_asked(rig):
+    rig.run(3)
+    assert rig.mic.log == [] and rig.events("text") == []
+
+
+def test_listen_records_from_the_click_even_during_the_beep(rig):
+    rig.mic.blocks = list("abc" + "." * 10)  # speech right away
+    rig.cmd("listen", seconds=8, beep=True)
+    rig.run(2)
+    assert rig.events("text") == [{"ev": "text", "text": "abc|H", "direct": True}]
+    assert rig.mic.log == ["open", "beep", "close"]
+    assert rig.states() == ["hearing", "thinking", "idle"]
+
+
+def test_listen_gives_up_in_silence(rig):
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(7.5)
+    assert rig.events("silence") == []
+    rig.run(1)
+    assert rig.events("silence") == [{"ev": "silence"}] and not rig.mic.is_open
+
+
+def test_speech_that_starts_in_time_can_finish_late(rig):
+    rig.mic.blocks = list("." * 78 + "a" * 15)
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(11)
+    assert [e["text"] for e in rig.events("text")] == ["a" * 15 + "|H"] and rig.events("silence") == []
+
+
+def test_cancel_closes_the_microphone_without_text(rig):
+    rig.mic.blocks = list("aaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(1)
+    rig.cmd("cancel")
+    rig.run(2)
+    assert not rig.mic.is_open and rig.events("text") == [] and rig.states()[-1] == "idle"
+
+
+def test_wake_mode_keeps_listening_and_marks_text_as_not_direct(rig):
+    rig.cmd("config", wake=True, mic="Quadcast", voice="Daniel", volume=80, hints="H")
+    rig.mic.blocks = list("aa" + "." * 8 + "bb" + "." * 8)
+    rig.run(3)
+    assert [(e["text"], e["direct"]) for e in rig.events("text")] == [("aa|H", False), ("bb|H", False)]
+    assert rig.mic.log == ["open Quadcast"] and rig.states() == ["waiting"]
+
+
+def test_turning_wake_off_closes_the_microphone(rig):
+    rig.cmd("config", wake=True, mic="", voice="Daniel", volume=80, hints="H")
+    rig.run(1)
+    rig.cmd("config", wake=False, mic="", voice="Daniel", volume=80, hints="H")
+    rig.run(1)
+    assert not rig.mic.is_open and rig.states()[-1] == "idle"
+
+
+def test_changing_the_microphone_reopens_it(rig):
+    for name in ("A", "B"):
+        rig.cmd("config", wake=True, mic=name, voice="Daniel", volume=80, hints="H")
+        rig.run(1)
+    assert rig.mic.log == ["open A", "close", "open B"]
+
+
+def test_it_does_not_hear_itself(rig):
+    rig.cmd("config", wake=True, mic="", voice="Daniel", volume=80, hints="H")
+    rig.run(1)
+    rig.speaker.during = lambda: rig.mic.blocks.extend("eco" + "." * 8)
+    rig.cmd("say", text="Executando X", listen=0)
+    rig.run(3)
+    assert rig.events("text") == [] and "say Executando X [Daniel 80]" in rig.mic.log
+    assert rig.states() == ["waiting", "speaking", "waiting"]
+
+
+def test_say_can_listen_for_the_answer(rig):
+    rig.cmd("say", text="Qual deles?", listen=6)
+    rig.mic.blocks = list("sim" + "." * 8)
+    rig.run(2)
+    assert rig.events("text") == [{"ev": "text", "text": "sim|H", "direct": True}]
+    assert not rig.mic.is_open
+
+
+def test_microphone_failure_is_reported_once_and_recovers(rig):
+    rig.cmd("config", wake=True, mic="", voice="Daniel", volume=80, hints="H")
+    rig.run(1)
+    rig.mic.fail = "sumiu"
+    rig.run(12)
+    assert rig.events("error") == [{"ev": "error", "code": "mic", "msg": "sumiu"}]
+    rig.mic.fail = None
+    rig.run(6)
+    assert rig.states()[-1] == "waiting" and rig.sent[-1]["ev"] == "state" and rig.mic.is_open
+
+
+def test_microphone_failure_on_the_button(rig):
+    rig.mic.fail = "sem microfone"
+    rig.cmd("listen", seconds=8, beep=True)
+    rig.run(10)
+    assert rig.events("error") == [{"ev": "error", "code": "mic", "msg": "sem microfone"}]
+    rig.mic.fail = None
+    rig.mic.blocks = list("aa" + "." * 8)
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(2)
+    assert len(rig.events("text")) == 1
+
+
+def test_click_while_the_microphone_is_missing_always_gets_an_answer(rig):
+    rig.cmd("config", wake=True, mic="", voice="Daniel", volume=80, hints="H")
+    rig.mic.fail = "sumiu"
+    rig.run(1)
+    rig.cmd("listen", seconds=8, beep=True)
+    assert len(rig.events("error")) == 2  # the dashboard is waiting: silence would leave it stuck
+
+
+def test_microphone_lost_while_listening_is_not_shown_as_listening(rig):
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(1)
+    rig.mic.fail = "sumiu"
+    rig.run(1)
+    assert len(rig.events("error")) == 1 and rig.states()[-1] == "idle"
+
+
+def test_speaking_without_a_microphone_ends(rig):
+    rig.cmd("config", wake=True, mic="", voice="Daniel", volume=80, hints="H")
+    rig.mic.fail = "sumiu"
+    rig.run(1)
+    rig.cmd("say", text="Olá", listen=0)
+    rig.run(1)
+    assert rig.states()[-2:] == ["speaking", "idle"]
+
+
+@pytest.mark.parametrize("wake", [False, True])
+def test_changing_the_microphone_while_listening_goes_on_with_the_new_one(rig, wake):
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(1)
+    rig.cmd("config", wake=wake, mic="B", voice="Daniel", volume=80, hints="H")
+    rig.mic.blocks = list("aa" + "." * 8)
+    rig.run(2)
+    assert "open B" in rig.mic.log and [e["text"] for e in rig.events("text")] == ["aa|H"]
+
+
+def test_changing_the_microphone_keeps_the_time_limit(rig):
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(1)
+    rig.cmd("config", wake=False, mic="B", voice="Daniel", volume=80, hints="H")
+    rig.run(9)
+    assert len(rig.events("silence")) == 1 and not rig.mic.is_open
+
+
+def test_no_voice_is_reported_and_the_answer_is_still_heard(rig):
+    rig.speaker.fail = "nenhuma voz"
+    rig.cmd("say", text="Qual deles?", listen=6)
+    rig.mic.blocks = list("sim" + "." * 8)
+    rig.run(2)
+    assert rig.events("error") == [{"ev": "error", "code": "voice", "msg": "nenhuma voz"}]
+    assert len(rig.events("text")) == 1
+
+
+def test_recognizer_crash_does_not_stop_the_loop(rig):
+    def boom(*_):
+        raise RuntimeError("x")
+    rig.loop.recognize = boom
+    rig.mic.blocks = list("aa" + "." * 8)
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(2)
+    assert rig.events("text") == [{"ev": "text", "text": "", "direct": True}]
+
+
+def test_end_of_input_stops_and_closes(rig):
+    rig.cmd("config", wake=True, mic="", voice="Daniel", volume=80, hints="H")
+    rig.run(1)
+    rig.loop.inbox.put(None)
+    assert rig.loop.step() is False and not rig.mic.is_open
+
+
+def test_choose_voice():
+    voices = [("Zira", "en-US"), ("Maria", "pt-BR"), ("Daniel", "pt-BR")]
+    assert vw.choose_voice("Daniel", voices) == "Daniel"
+    assert vw.choose_voice("Alguém", voices) == "Maria"
+    assert vw.choose_voice("Alguém", voices[:1]) is None
+
+
+def test_without_the_libraries_it_says_so_and_exits(tmp_path):
+    for name in ("numpy", "sounddevice", "faster_whisper"):
+        (tmp_path / f"{name}.py").write_text("raise ImportError('faltando')", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(tmp_path), "PYTHONIOENCODING": "utf-8"}
+    res = subprocess.run([sys.executable, str(BACKEND / "voice_worker.py")], input="", capture_output=True,
+                         text=True, encoding="utf-8", env=env, timeout=30)
+    ev = json.loads(res.stdout.splitlines()[0])
+    assert ev["ev"] == "error" and ev["code"] == "model" and res.returncode == 3
+
+
+def test_works_without_the_video_library(monkeypatch):
+    """The program leaves "av" out (GPL codecs); faster-whisper only imports it, to open audio files."""
+    import importlib.util
+    import sys
+    monkeypatch.delitem(sys.modules, "av", raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    vw._allow_no_av()
+    assert "av" in sys.modules
+    monkeypatch.setitem(sys.modules, "av", "de verdade")
+    vw._allow_no_av()
+    assert sys.modules["av"] == "de verdade"

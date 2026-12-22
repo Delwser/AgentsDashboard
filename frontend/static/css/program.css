@@ -1,0 +1,77 @@
+/* Screens added with the Windows program: leaving, libraries, e-mail accounts, updates. */
+#dlg-quit .modal-foot { flex-wrap: wrap; }
+
+/* ── Instalar bibliotecas ── */
+.libs-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  font-size: 13px;
+}
+.libs-box p { flex: 1; min-width: 0; }
+.libs-box .icon { flex: none; color: var(--accent); }
+.libs-box .btn { flex: none; }
+.libs-box .btn .icon { color: inherit; }
+.libs-err { border-color: color-mix(in srgb, var(--err) 40%, transparent); border-left-color: var(--err); background: var(--err-soft); }
+.libs-err > .icon { color: var(--err); }
+.libs-output {
+  max-height: 220px;
+  margin: 8px 0 0;
+  padding: 10px 14px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font: 12px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#f-libs:not(:empty) { margin-top: 10px; }
+#d-libs:empty { display: none; }
+
+/* ── Contas do Gmail ── */
+.em-accounts { grid-column: 1 / -1; }
+.em-acc-list { display: grid; gap: 6px; margin: 0 0 14px; padding: 0; list-style: none; }
+.em-acc-list:empty { display: none; }
+.em-acc-list li { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; }
+.em-acc-list .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.em-acc-form { display: grid; grid-template-columns: 1fr 1.6fr 64px 1.2fr auto; gap: 10px; align-items: end; }
+.em-acc-form label { display: grid; gap: 5px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.em-acc-form .btn { white-space: nowrap; }
+.em-acc-color { padding: 4px; height: 38px; cursor: pointer; }
+.em-accounts .hint { display: block; margin-top: 12px; }
+.em-accounts .hint a { color: var(--accent); }
+@media (max-width: 1100px) {
+  .em-acc-form { grid-template-columns: 1fr 1fr 64px; }
+}
+.em-ai:empty { display: none; }
+.em-ai progress { flex: none; width: 160px; accent-color: var(--accent); }
+
+/* ── Programa ── */
+.confirm-info { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+[data-program]:empty { display: none; }
+#import-text { overflow-wrap: anywhere; }
+.picker-toggle[hidden] { display: none; }
+
+#update-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 7px 10px 7px 14px;
+  transform: translateX(-50%);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  box-shadow: 0 8px 30px rgb(0 0 0 / .45);
+  font-size: 13px;
+}
+#update-bar .icon { color: var(--accent); }

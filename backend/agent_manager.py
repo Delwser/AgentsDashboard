@@ -13,7 +13,6 @@ import json
 import os
 import shlex
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -21,9 +20,10 @@ from typing import Dict, Optional
 
 import psutil
 
-BASE_DIR = Path(__file__).resolve().parent
-AGENTS_FILE = BASE_DIR / "agents.json"
-LOGS_DIR = BASE_DIR.parent / "logs"
+import paths
+
+AGENTS_FILE = paths.DATA / "agents.json"
+LOGS_DIR = paths.LOGS
 
 IS_WINDOWS = os.name == "nt"
 CPU_COUNT = psutil.cpu_count() or 1
@@ -88,6 +88,7 @@ def _get(agents: Dict, agent_id: str) -> Dict:
 # ─── Python interpreter detection ─────────────────────────────────────────────
 
 _VENV_NAMES = ("venv", ".venv", "env", ".env")
+VENV_MARK = ".instalando"  # agent_libs is still filling this environment, or was interrupted
 
 
 def _venv_dirs(folder: str):
@@ -99,7 +100,7 @@ def _venv_dirs(folder: str):
     except OSError:
         pass
     for c in candidates:
-        if (c / "pyvenv.cfg").is_file():
+        if (c / "pyvenv.cfg").is_file() and not (c / VENV_MARK).exists():
             yield c
 
 
@@ -152,7 +153,7 @@ def find_agent_python(folder: str, fresh: bool = False) -> str:
     if cached and not fresh and time.time() - cached[0] < 10:
         return cached[1]
 
-    result = sys.executable
+    result = paths.PYTHON
     for venv in _venv_dirs(folder):
         exe = _venv_python(venv)
         if exe:
@@ -160,6 +161,11 @@ def find_agent_python(folder: str, fresh: bool = False) -> str:
             break
     _python_cache[folder] = (time.time(), result)
     return result
+
+
+def forget_python(folder: str) -> None:
+    """The folder's environment changed: look again on the next use."""
+    _python_cache.pop(folder, None)
 
 
 def inspect_folder(folder: str) -> dict:
@@ -175,7 +181,7 @@ def inspect_folder(folder: str) -> dict:
     return {
         "exists": True,
         "python": python,
-        "venv": python != sys.executable,
+        "venv": python != paths.PYTHON,
         "broken_venv": broken_venv(folder),
         "scripts": scripts,
     }
@@ -350,6 +356,8 @@ def get_logs(agent_id: str, offset: int = 0) -> dict:
 
 def _public(agent_id: str, data: Dict, alive: bool,
             cpu: float = 0.0, mem: float = 0.0, children: int = 0) -> Dict:
+    # Interpreter in use while running; otherwise the one a start would pick.
+    python = data.get("python") if alive else find_agent_python(data.get("folder", ""))
     return {
         "id": agent_id,
         "name": data.get("name", ""),
@@ -369,8 +377,8 @@ def _public(agent_id: str, data: Dict, alive: bool,
         "children": children,
         "exit_code": data.get("exit_code"),
         "restarts": data.get("restarts", 0),
-        # Interpreter in use while running; otherwise the one a start would pick.
-        "python": data.get("python") if alive else find_agent_python(data.get("folder", "")),
+        "python": python,
+        "own_env": bool(python) and python != paths.PYTHON,
         "created_at": data.get("created_at", ""),
         "started_at": data.get("started_at", ""),
         "stopped_at": data.get("stopped_at", ""),
@@ -543,7 +551,7 @@ def start_agent(agent_id: str, auto: bool = False, extra_args: str = "", mode: s
         shown = cmd if isinstance(cmd, str) else subprocess.list2cmdline(cmd)
         label = " (início avançado)" if mode == "avancado" else ""
         header = f"[dashboard] {_now()} iniciando{label}: {shown}\n"
-        broken = broken_venv(folder) if python == sys.executable else None
+        broken = broken_venv(folder) if python == paths.PYTHON else None
         if broken:
             header += (f"[dashboard] aviso: o venv {broken['path']} está quebrado (o Python base "
                        f"{broken['home']} não existe mais); usando o Python do dashboard. "

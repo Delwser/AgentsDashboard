@@ -1,4 +1,5 @@
 venv/
+models/
 logs/
 *.log
 __pycache__/
@@ -10,10 +11,13 @@ backend/commands.json
 backend/email.json
 backend/tasks.json
 backend/office.json
+backend/voice.json
 backend/gcal.json
 backend/google_client.json
 backend/google_token.json
 AgentsDashboard-instalador.zip
+build/
+dist/
 
 # Ferramentas locais
 .claude/

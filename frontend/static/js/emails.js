@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { confirmDialog } from './dialogs.js';
 import { esc, fmtDate } from './util.js';
+import { AccountsBox, AiBox } from './email-setup.js';
 
 const NOT_CONFIGURED = 'Escolha qual agente é o agente de e-mail.';
 
@@ -45,6 +46,7 @@ export class EmailPage {
     this.showRead = false;
     this.agentRunning = false;
     this.summaryAbort = null;
+    this.accountsBox = new AccountsBox({ onChange: change => this.accountsChanged(change) });
     this.destroyed = false;
     this.onClick = this.onClick.bind(this);
     this.onSubmit = this.onSubmit.bind(this);
@@ -58,6 +60,7 @@ export class EmailPage {
 
   destroy() {
     this.destroyed = true;
+    this.aiBox?.destroy();
     this.summaryAbort?.abort();
     this.summaryReader?.cancel().catch(() => {});
     this.root.removeEventListener('click', this.onClick);
@@ -80,6 +83,8 @@ export class EmailPage {
         throw err;
       }
       this.syncRunning();
+      this.aiBox?.destroy();
+      this.aiBox = new AiBox({ onReady: () => this.reloadList() });
       this.render();
     } catch (err) {
       if (this.destroyed) return;
@@ -155,6 +160,8 @@ export class EmailPage {
     const running = this.agentRunning;
     const errors = (v.contas || []).filter(c => c.status === 'erro');
     const summary = this.summaryState();
+    const manage = this.config.accounts_ui;
+    const typing = this.accountsBox.el.contains(document.activeElement) ? document.activeElement : null;
 
     this.root.innerHTML = `<div class="page em-page">
       <div class="page-head">
@@ -174,6 +181,7 @@ export class EmailPage {
 
       ${!v.vazio && v.ia === false ? `<div class="em-alert t-warn">${icon('alert', 15)}
         <span>A leitura foi feita sem a IA local (Ollama não respondeu). As notas faltam.</span></div>` : ''}
+      <div data-ai-slot></div>
       ${errors.map(c => `<div class="em-alert t-err">${icon('alert', 15)}
         <span><b>${esc(c.apelido)}</b>: ${esc(c.erro)}</span></div>`).join('')}
 
@@ -192,14 +200,21 @@ export class EmailPage {
         <div class="em-sum-list" id="em-summary-text" aria-live="polite"></div>
       </section>
 
-      ${v.vazio ? `<div class="empty-state"><div class="empty-icon">${icon('mail', 36)}</div>
+      ${manage && !accounts.length ? '<div data-accounts></div>' : v.vazio ? `<div class="empty-state"><div class="empty-icon">${icon('mail', 36)}</div>
         <h2>Nenhuma leitura ainda</h2><p>Clique em Atualizar para ler as contas agora.</p></div>` : this.listHTML(v)}
 
       <div class="em-grid">
         ${this.filtersHTML(accounts)}
         ${this.profileHTML()}
+        ${manage && accounts.length ? '<div data-accounts></div>' : ''}
       </div>
     </div>`;
+    this.root.querySelector('[data-ai-slot]').replaceWith(this.aiBox.el);
+    if (manage) {
+      this.accountsBox.update(accounts);
+      this.root.querySelector('[data-accounts]').replaceWith(this.accountsBox.el);
+      typing?.focus();
+    }
 
     this.paintSummary();
     const ta = this.root.querySelector('#em-profile-form textarea');
@@ -381,6 +396,13 @@ export class EmailPage {
     } catch (err) {
       toast(err.message, 'error');
     }
+  }
+
+  async accountsChanged({ added }) {
+    if (this.destroyed) return;
+    if (!added) this.conta = '';  // the one selected may be gone
+    await this.reloadList();
+    if (added && !this.agentRunning) await this.runAgent(() => emailApi.refresh(), 'Lendo a conta nova…');
   }
 
   async afterFilterChange() {

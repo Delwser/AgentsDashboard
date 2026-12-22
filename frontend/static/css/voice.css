@@ -1,0 +1,46 @@
+/* Botão de microfone no topo e página Voz. */
+.voice-ctl { display: flex; gap: 2px; margin-left: auto; }
+.voice-ctl[hidden] { display: none; }
+.voice-ctl:not([hidden]) + .conn { margin-left: 0; }
+
+.mic { position: relative; }
+.mic-idle, .mic-waiting { color: var(--text); }
+.mic-off { color: var(--text-3); }
+/* Ponto aceso = microfone ligado, esperando o nome. */
+.mic-waiting::after {
+  content: ""; position: absolute; right: 5px; top: 5px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--ok); box-shadow: 0 0 0 2px var(--bg-raised);
+}
+.mic-hearing, .mic-hearing:hover { color: var(--on-err); background: var(--err); animation: mic-pulse 1.1s ease-in-out infinite; }
+.mic-thinking .icon, .mic-loading .icon { animation: mic-spin 1s linear infinite; }
+.mic-speaking, .mic-speaking:hover { color: var(--accent); }
+.mic-error, .mic-error:hover { color: var(--err); }
+@keyframes mic-pulse { 50% { opacity: .6; } }
+@keyframes mic-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .mic-hearing, .mic-thinking .icon, .mic-loading .icon { animation: none; }
+}
+
+.page-voice [data-main] { display: grid; gap: 16px; }
+.page-voice [data-main][hidden] { display: none; }
+.vz-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.vz-body { display: grid; gap: 14px; padding: 16px; align-content: start; justify-items: start; }
+.vz-body > * { width: 100%; }
+.vz-body > .btn { width: auto; }
+.vz-body input[type="range"] { width: 100%; accent-color: var(--accent); }
+.vz-err { color: var(--err); font-size: 12.5px; }
+.vz-err:empty { display: none; }
+.vz-alert { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--err); border-radius: var(--radius); color: var(--err); }
+.vz-agent { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(140px, 1fr) auto; gap: 14px; align-items: center; padding: 8px 0; }
+.vz-agent + .vz-agent { border-top: 1px solid var(--border); }
+.vz-agent strong { overflow-wrap: anywhere; }
+.vz-agent.is-bad .input { border-color: var(--err); }
+.vz-confirm { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.vz-test p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.vz-history { max-height: 260px; overflow: auto; }
+.vz-row { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 7px 0; font-size: 13px; }
+.vz-row + .vz-row { border-top: 1px solid var(--border); }
+.vz-row time { color: var(--text-3); }
+.vz-row span { color: var(--text-2); overflow-wrap: anywhere; }
+.vz-row b { grid-column: 2; font-weight: 600; }
+@media (max-width: 720px) { .vz-agent { grid-template-columns: 1fr; gap: 8px; } }

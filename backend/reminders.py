@@ -9,11 +9,18 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 
+import paths
 import task_rules as rules
 import tasks
 
 PANEL_URL = "http://localhost:51555"
 MISSED_LIMIT = 3
+
+
+def link(task_id: str = "") -> str:
+    """Address of the Tarefas page; the installed program opens its own window, not the browser."""
+    base = "agentsdashboard:" if paths.PROGRAM else f"{PANEL_URL}/"
+    return f"{base}#/tarefas/{task_id}".rstrip("/")
 
 
 def notify(title: str, body: str, url: str) -> None:
@@ -45,9 +52,9 @@ def check(now: datetime, first_run: bool, send=notify) -> int:
     if not due:
         return 0
     if first_run and len(due) > MISSED_LIMIT:
-        messages = [("Lembretes perdidos", f"Você tem {len(due)} lembretes perdidos", f"{PANEL_URL}/#/tarefas")]
+        messages = [("Lembretes perdidos", f"Você tem {len(due)} lembretes perdidos", link())]
     else:
-        messages = [(t["title"], _body(t, now), f"{PANEL_URL}/#/tarefas/{t['id']}") for t in due]
+        messages = [(t["title"], _body(t, now), link(t["id"])) for t in due]
     # Marked first: a broken notification must not repeat every few seconds
     for t in due:
         tasks.mark_notified(t["id"], rules.occurrence_key(t))

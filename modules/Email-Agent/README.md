@@ -16,7 +16,7 @@ aba **E-mails** do AgentsDashboard.
    py -3.14 -m venv venv
    venv\Scripts\python -m pip install -r requirements.txt
    ```
-4. Contas: `venv\Scripts\python configurar.py` → "Adicionar conta". A senha de app é testada
+4. Contas: na aba **E-mails** do painel, ou com `venv\Scripts\python configurar.py` → "Adicionar conta". A senha de app é testada
    e guardada no **Cofre de Credenciais do Windows** (nunca em arquivo).
 5. No AgentsDashboard: o `INSTALAR.bat` da raiz já cadastra este agente e liga ele à aba
    E-mails. Depois, abra a aba E-mails e escreva o seu perfil.

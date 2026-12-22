@@ -16,13 +16,13 @@ import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Dict, Optional
 
 import gcal_events
+import paths
 import task_rules as rules
 
-TASKS_FILE = Path(__file__).resolve().parent / "tasks.json"
+TASKS_FILE = paths.DATA / "tasks.json"
 
 PRIORITIES = ("high", "medium", "low", "none")
 REMINDS = (None, 0, 10, 60, 1440)

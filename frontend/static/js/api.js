@@ -21,6 +21,13 @@ async function request(path, options = {}) {
 const json = body => JSON.stringify(body);
 
 export const api = {
+  app: () => request('/app'),
+  quit: agents => request('/app/quit', { method: 'POST', body: json({ agents }) }),
+  appSettings: data => request('/app/settings', { method: 'PUT', body: json(data) }),
+  lookImport: folder => request('/app/import/look', { method: 'POST', body: json({ folder }) }),
+  runImport: folder => request('/app/import', { method: 'POST', body: json({ folder }) }),
+  libs: (folder, offset = 0) => request(`/libs?folder=${encodeURIComponent(folder)}&offset=${offset}`),
+  installLibs: (folder, rebuild) => request('/libs', { method: 'POST', body: json({ folder, rebuild }) }),
   list: () => request('/agents'),
   create: data => request('/agents', { method: 'POST', body: json(data) }),
   update: (id, data) => request(`/agents/${id}`, { method: 'PATCH', body: json(data) }),
@@ -36,6 +43,15 @@ export const api = {
 export const officeApi = {
   looks: () => request('/office'),
   saveLook: (id, look) => request(`/office/${id}`, { method: 'PUT', body: json(look) }),
+};
+
+export const voiceApi = {
+  get: () => request('/voice'),
+  set: data => request('/voice', { method: 'PUT', body: json(data) }),
+  setAgent: (id, data) => request(`/voice/agents/${id}`, { method: 'PUT', body: json(data) }),
+  listen: (test = false) => request('/voice/listen', { method: 'POST', body: json({ test }) }),
+  cancel: () => request('/voice/cancel', { method: 'POST' }),
+  sample: () => request('/voice/sample', { method: 'POST' }),
 };
 
 export const taskApi = {
@@ -56,6 +72,10 @@ export const taskApi = {
 export const emailApi = {
   config: () => request('/email/config'),
   setAgent: agent_id => request('/email/config', { method: 'PUT', body: json({ agent_id }) }),
+  ai: () => request('/email/ai'),
+  installAi: () => request('/email/ai', { method: 'POST' }),
+  addAccount: data => request('/email/accounts', { method: 'POST', body: json(data) }),
+  removeAccount: apelido => request(`/email/accounts/${encodeURIComponent(apelido)}`, { method: 'DELETE' }),
   view: (conta = '') => request(`/email/view${conta ? `?conta=${encodeURIComponent(conta)}` : ''}`),
   filters: () => request('/email/filters'),
   addRule: rule => request('/email/filters/rules', { method: 'POST', body: json(rule) }),

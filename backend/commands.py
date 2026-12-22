@@ -11,10 +11,11 @@ import re
 import threading
 import time
 import uuid
-from pathlib import Path
 from typing import Dict
 
-COMMANDS_FILE = Path(__file__).resolve().parent / "commands.json"
+import paths
+
+COMMANDS_FILE = paths.DATA / "commands.json"
 PARAM_RE = re.compile(r"\{\{\s*([\w-]+)\s*(?::([^}]*))?\}\}")
 
 _lock = threading.RLock()

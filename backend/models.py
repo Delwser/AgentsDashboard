@@ -1,6 +1,6 @@
 from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 
 class AgentCreate(BaseModel):
@@ -171,3 +171,52 @@ class OfficeLook(BaseModel):
     hat: Literal["nenhum", "bone", "gorro", "cartola", "coroa", "capacete"]
     accessory: Literal["nenhum", "fone", "cachecol", "mochila", "cracha", "capa"]
     extraColor: HexColor
+
+
+class VoiceSettings(BaseModel):
+    """Checked by voice_config, which explains what is wrong in plain words."""
+    enabled: Optional[bool] = None
+    wake: Optional[bool] = None
+    name: Optional[str] = None
+    mic: Optional[str] = None
+    voice: Optional[str] = None
+    volume: Optional[int] = None
+
+
+class VoiceAgentSettings(BaseModel):
+    nick: str = Field(default="", max_length=200)
+    confirm: bool = False
+
+
+class VoiceListen(BaseModel):
+    test: bool = False
+
+
+class AppShow(BaseModel):
+    """A page of the dashboard itself, as in "#/tarefas/ab12"; empty = just show the window."""
+    route: str = Field(default="", max_length=200, pattern=r"^(#/[A-Za-z0-9_/-]*)?$")
+
+
+class AppQuit(BaseModel):
+    agents: Literal["stop", "keep", "bundled"]
+
+
+class AppSettings(BaseModel):
+    check_updates: Optional[bool] = None
+    import_offered: Optional[bool] = None
+
+
+class LibsInstall(BaseModel):
+    folder: str
+    rebuild: bool = False
+
+
+class EmailAccount(BaseModel):
+    apelido: str = Field(min_length=1, max_length=40)
+    email: str = Field(min_length=1, max_length=200)
+    cor: str = Field(default="", max_length=20)
+    senha: SecretStr = Field(min_length=1, max_length=100)
+
+
+class ImportFolder(BaseModel):
+    folder: str

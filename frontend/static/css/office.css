@@ -109,11 +109,12 @@
 }
 
 /* ── Menu do topo ──
-   Com a sexta aba o menu não cabe mais ao lado do resumo em telas menores:
-   primeiro aperta, depois tira os ícones, depois o resumo. */
+   Com seis abas e o microfone, o topo não cabe em telas menores (medido no tema âmbar, o mais largo):
+   primeiro aperta, depois tira os ícones, o resumo e por fim o texto "Ao vivo". */
 .nav-link { white-space: nowrap; }
 .conn { margin-left: auto; }
 @media (max-width: 1500px) { .nav-link { padding: 0 9px; } }
-@media (min-width: 1291px) and (max-width: 1420px) { .nav-link > .icon-wrap { display: none; } }
-@media (max-width: 1290px) { .summary { display: none; } }
-@media (max-width: 1120px) { .nav-link > .icon-wrap { display: none; } }
+@media (min-width: 1321px) and (max-width: 1475px) { .nav-link > .icon-wrap { display: none; } }
+@media (max-width: 1320px) { .summary { display: none; } }
+@media (max-width: 1175px) { .nav-link > .icon-wrap { display: none; } }
+@media (max-width: 1060px) { .conn-label { display: none; } }

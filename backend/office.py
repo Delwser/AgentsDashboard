@@ -8,10 +8,11 @@ from __future__ import annotations
 import json
 import os
 import threading
-from pathlib import Path
 from typing import Dict
 
-OFFICE_FILE = Path(__file__).resolve().parent / "office.json"
+import paths
+
+OFFICE_FILE = paths.DATA / "office.json"
 
 _lock = threading.RLock()
 

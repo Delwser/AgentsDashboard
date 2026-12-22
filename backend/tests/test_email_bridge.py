@@ -95,7 +95,7 @@ def test_view_returns_sections_and_accounts(env):
     v = client.get("/api/email/view").json()
     assert [m["id"] for m in v["relevantes"]] == ["P:1", "P:2"]
     assert v["contas_cadastradas"] == [{"apelido": "P", "email": "p@gmail.com", "cor": "#7c9dff"}]
-    assert client.get("/api/email/config").json() == {"agent_id": "mail"}
+    assert client.get("/api/email/config").json() == {"agent_id": "mail", "accounts_ui": False}
 
 
 def test_view_applies_filters_immediately(env):

@@ -113,6 +113,15 @@ def test_connect_without_client_file_is_refused():
         s.start_connect()
 
 
+def test_status_says_where_the_credentials_file_goes(monkeypatch):
+    import paths
+    assert s.status()["client_file"] == "backend/google_client.json"
+    assert s.status()["guide"] == "docs/google-agenda.md"
+    monkeypatch.setattr(paths, "PROGRAM", True)
+    assert s.status()["client_file"] == str(s.CLIENT_FILE)
+    assert s.status()["guide"] == "https://github.com/Delwser/AgentsDashboard/blob/main/docs/google-agenda.md"
+
+
 def test_gcal_routes_without_login():
     from fastapi.testclient import TestClient
     import main

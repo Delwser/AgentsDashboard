@@ -1,32 +1,44 @@
 import asyncio
 import json
+import threading
 import uuid
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Set
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+import agent_libs
 import agent_manager as am
 import commands as cmds
 import email_bridge as eb
+import email_ai
+import email_setup
 import gcal_sync
+import import_data
 import office
+import paths
+import program
 import reminders
 import tasks as tk
 import terminal as term
-from models import (AgentAction, AgentCreate, AgentUpdate, BulkAction, CommandCreate,
-                    CommandUpdate, EmailConfig, EmailLimit, EmailProfile, EmailRescore,
-                    EmailRule, EmailSummary, GcalToggle, OfficeLook, TaskCreate, TaskSnooze,
-                    TaskUpdate, TerminalCreate, TerminalUpdate)
+import updates
+import voice
+import voice_config
+from models import (AgentAction, AgentCreate, AgentUpdate, AppQuit, AppSettings, AppShow, BulkAction, CommandCreate,
+                    CommandUpdate, EmailAccount, EmailConfig, EmailLimit, EmailProfile, EmailRescore,
+                    EmailRule, EmailSummary, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
+                    TaskUpdate, TerminalCreate, TerminalUpdate, VoiceAgentSettings, VoiceListen,
+                    VoiceSettings)
+from version import VERSION
 
 HOST = "127.0.0.1"  # local only: this API starts processes on this machine
 PORT = 51555
-FRONTEND_DIR = Path(__file__).parent.parent / "frontend"
+FRONTEND_DIR = paths.ROOT / "frontend"
 ALLOWED_ORIGINS = {f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
 
 
@@ -54,6 +66,7 @@ class ConnectionManager:
 
 
 manager = ConnectionManager()
+voice_service = voice.VoiceService()
 
 
 async def broadcast_agents():
@@ -78,17 +91,40 @@ async def lifespan(_app: FastAPI):
     task = asyncio.create_task(status_broadcaster())
     rem_task = asyncio.create_task(reminders.reminder_loop())  # Windows notifications for tasks
     gcal_task = asyncio.create_task(gcal_sync.sync_loop())  # tasks → Google Calendar
+    if paths.PROGRAM:
+        try:
+            await asyncio.to_thread(email_setup.seed, paths.ROOT / "email-agent")
+        except Exception as e:  # noqa: BLE001 - without e-mail the rest still opens
+            print(f"[emails] agente embutido não preparado: {e!r}")
     started = await asyncio.to_thread(am.autostart_agents)  # "Iniciar junto com o painel"
     if started:
         print(f"[autostart] iniciados: {', '.join(started)}")
+    loop = asyncio.get_running_loop()
+
+    def from_thread(coro):  # the voice service works in its own threads
+        asyncio.run_coroutine_threadsafe(coro, loop)
+
+    def show_voice(snap):
+        from_thread(manager.broadcast({"type": "voice", **snap}))
+        program.voice_changed(snap)
+
+    await asyncio.to_thread(voice_service.start,
+                            show_voice,
+                            lambda: from_thread(broadcast_agents()))
+    closing = threading.Event()
+    if paths.PROGRAM:
+        threading.Thread(target=updates.check_forever, args=(closing.wait,), daemon=True).start()
     yield
+    closing.set()
+    await asyncio.to_thread(voice_service.stop)
     task.cancel()
     rem_task.cancel()
     gcal_task.cancel()
+    await asyncio.to_thread(agent_libs.stop_all)
     term.close_all()  # don't leave shells running after the dashboard exits
 
 
-app = FastAPI(title="AgentsDashboard", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="AgentsDashboard", version=VERSION, lifespan=lifespan)
 
 # Blocks DNS-rebinding: a web page can't reach the API through another hostname.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -113,6 +149,12 @@ async def no_cache_static(request: Request, call_next):
     if request.url.path.startswith("/static/") or request.url.path == "/":
         response.headers["Cache-Control"] = "no-cache"  # always pick up new JS/CSS
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def _bad_request(_r, e):
+    # FastAPI's own answer repeats what was sent, and that may be a password.
+    return JSONResponse({"detail": [{k: d[k] for k in ("type", "loc", "msg")} for d in e.errors()]}, status_code=422)
 
 
 @app.exception_handler(am.NotFound)
@@ -160,6 +202,16 @@ async def _gcal_reauth(_r, _e):
     return JSONResponse({"detail": "Reconecte a conta Google."}, status_code=409)
 
 
+@app.exception_handler(voice_config.Invalid)
+async def _voice_invalid(_r, e):
+    return JSONResponse({"detail": str(e)}, status_code=400)
+
+
+@app.exception_handler(voice.Unavailable)
+async def _voice_unavailable(_r, e):
+    return JSONResponse({"detail": str(e)}, status_code=409)
+
+
 @app.exception_handler(am.Conflict)
 async def _conflict(_r, e):
     return JSONResponse({"detail": str(e)}, status_code=409)
@@ -185,6 +237,7 @@ async def api_create_agent(body: AgentCreate):
     agent = await asyncio.to_thread(
         am.create_agent, uuid.uuid4().hex[:8], **body.model_dump()
     )
+    await asyncio.to_thread(voice_service.refresh)
     await broadcast_agents()
     return agent
 
@@ -199,6 +252,7 @@ async def api_update_agent(agent_id: str, body: AgentUpdate):
     agent = await asyncio.to_thread(
         am.update_agent, agent_id, **body.model_dump(exclude_unset=True)
     )
+    await asyncio.to_thread(voice_service.refresh)
     await broadcast_agents()
     return agent
 
@@ -207,6 +261,8 @@ async def api_update_agent(agent_id: str, body: AgentUpdate):
 async def api_delete_agent(agent_id: str):
     await asyncio.to_thread(am.delete_agent, agent_id)
     await asyncio.to_thread(office.remove, agent_id)
+    await asyncio.to_thread(voice_config.remove_agent, agent_id)
+    await asyncio.to_thread(voice_service.refresh)
     await broadcast_agents()
 
 
@@ -264,6 +320,57 @@ def api_office_set_look(agent_id: str, body: OfficeLook):
     return office.set_look(agent_id, body.model_dump())
 
 
+# ─── Voice ───────────────────────────────────────────────────────────────────
+
+@app.get("/api/voice")
+def api_voice():
+    return voice_service.snapshot()
+
+
+@app.put("/api/voice")
+def api_voice_set(body: VoiceSettings):
+    voice_config.update(**body.model_dump(exclude_none=True))
+    voice_service.refresh()
+    return voice_service.snapshot()
+
+
+@app.put("/api/voice/agents/{agent_id}")
+def api_voice_set_agent(agent_id: str, body: VoiceAgentSettings):
+    am.get_agent(agent_id)  # 404 for an unknown agent
+    voice_config.set_agent(agent_id, body.nick, body.confirm, {a["id"]: a["name"] for a in am.list_agents()})
+    voice_service.refresh()
+    return voice_service.snapshot()
+
+
+@app.post("/api/voice/listen")
+def api_voice_listen(body: VoiceListen):
+    voice_service.listen(test=body.test)
+    return voice_service.snapshot()
+
+
+@app.post("/api/voice/cancel")
+def api_voice_cancel():
+    voice_service.cancel()
+    return voice_service.snapshot()
+
+
+@app.post("/api/voice/sample")
+def api_voice_sample():
+    voice_service.sample()
+    return voice_service.snapshot()
+
+
+@app.get("/api/libs")
+def api_libs(folder: str = "", offset: int = 0):
+    return agent_libs.state(folder, offset)
+
+
+@app.post("/api/libs")
+def api_libs_install(body: LibsInstall):
+    agent_libs.install(body.folder, body.rebuild)
+    return agent_libs.state(body.folder)
+
+
 @app.get("/api/browse")
 def api_browse(path: str = ""):
     return am.browse_folder(path)
@@ -297,12 +404,34 @@ UNKNOWN_FORMAT = "Formato do arquivo de e-mails desconhecido — atualize o pain
 
 @app.get("/api/email/config")
 def api_email_config():
-    return eb.get_config()
+    return {**eb.get_config(), "accounts_ui": email_setup.supported()}
 
 
 @app.put("/api/email/config")
 def api_email_set_config(body: EmailConfig):
-    return eb.set_agent(body.agent_id)
+    return {**eb.set_agent(body.agent_id), "accounts_ui": email_setup.supported()}
+
+
+@app.post("/api/email/accounts", status_code=201)
+def api_email_add_account(body: EmailAccount):
+    email_setup.add_account(body.apelido, body.email, body.cor, body.senha.get_secret_value())
+    return {"ok": True}
+
+
+@app.delete("/api/email/accounts/{apelido:path}", status_code=204)
+def api_email_remove_account(apelido: str):
+    email_setup.remove_account(apelido)
+
+
+@app.get("/api/email/ai")
+def api_email_ai():
+    return email_ai.state()
+
+
+@app.post("/api/email/ai")
+def api_email_ai_install():
+    email_ai.install()
+    return email_ai.state()
 
 
 @app.get("/api/email/view")
@@ -546,6 +675,7 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         agents = await asyncio.to_thread(am.list_agents)
         await ws.send_json({"type": "agents_update", "agents": agents})
+        await ws.send_json({"type": "voice", **await asyncio.to_thread(voice_service.snapshot)})
         while True:
             msg = json.loads(await ws.receive_text())
             if msg.get("type") == "ping":
@@ -554,6 +684,52 @@ async def websocket_endpoint(ws: WebSocket):
         pass
     finally:
         manager.disconnect(ws)
+
+
+# ─── Installed program ────────────────────────────────────────────────────────
+
+def _program_only():
+    if not paths.PROGRAM:
+        raise HTTPException(404, "Só existe no programa instalado")
+
+
+@app.get("/api/app")
+def api_app():
+    return {"app": "agents-dashboard", "version": VERSION, "program": paths.PROGRAM, "settings": program.settings(),
+            "update": updates.available()}
+
+
+@app.post("/api/app/show", status_code=204)
+def api_app_show(body: AppShow):
+    _program_only()
+    program.show(body.route)
+
+
+@app.post("/api/app/quit", status_code=204)
+def api_app_quit(body: AppQuit):
+    _program_only()
+    program.request_quit(body.agents)
+
+
+@app.put("/api/app/settings")
+def api_app_settings(body: AppSettings):
+    _program_only()
+    return program.update_settings(**body.model_dump(exclude_none=True))
+
+
+@app.post("/api/app/import/look")
+def api_app_import_look(body: ImportFolder):
+    _program_only()
+    return import_data.look(body.folder)
+
+
+@app.post("/api/app/import")
+async def api_app_import(body: ImportFolder):
+    _program_only()
+    backup = await asyncio.to_thread(import_data.run, body.folder)
+    await asyncio.to_thread(voice_service.refresh)
+    await broadcast_agents()
+    return {"backup": str(backup) if backup else None}
 
 
 # ─── Frontend ─────────────────────────────────────────────────────────────────

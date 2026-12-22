@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Iterator
 
 import agent_manager as am
+import paths
 
-BASE_DIR = Path(__file__).resolve().parent
-CONFIG_FILE = BASE_DIR / "email.json"
+CONFIG_FILE = paths.DATA / "email.json"
 MAX_PROFILE = 4000
 
 _lock = threading.RLock()
@@ -68,6 +68,17 @@ def _agent() -> dict:
 
 def _folder() -> Path:
     return Path(_agent()["folder"])
+
+
+def agent_folder() -> Path:
+    return _folder()
+
+
+def is_configured() -> bool:
+    try:
+        return bool(_agent())
+    except NotConfigured:
+        return False
 
 
 def check_configured() -> None:

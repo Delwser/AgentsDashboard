@@ -31,7 +31,8 @@ Você faz isto uma vez só. Leva uns 10 minutos.
    **ID do cliente OAuth**.
 2. Tipo de aplicativo: **App para computador**. Nome: `Painel`.
 3. Clique em **Baixar JSON**.
-4. Salve o arquivo como `backend/google_client.json` dentro da pasta do painel.
+4. Salve o arquivo como `backend/google_client.json` dentro da pasta do painel. No programa para Windows, o lugar é
+   `%LOCALAPPDATA%\AgentsDashboard\google_client.json`.
    Ele já está no `.gitignore`: nunca vai para o git.
 
 ## 5. Publicar o app (importante)

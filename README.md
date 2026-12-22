@@ -1,15 +1,66 @@
 # Agents Dashboard
 
-Painel web local para Windows que cadastra, inicia, para e monitora agentes Python
-(scripts `.py`), com terminal embutido, comandos salvos, tarefas e uma aba de **E-mails**
-alimentada pelo módulo [Email-Agent](modules/Email-Agent), que lê suas contas Gmail e
-dá uma nota de relevância a cada e-mail com uma IA que roda no seu próprio PC (Ollama).
+Painel para cadastrar, iniciar, parar e monitorar agentes Python (scripts `.py`). Dá para usar de dois
+jeitos, com as mesmas telas:
 
-Tudo roda em **http://localhost:51555** e só aceita conexões da própria máquina.
+- **Programa para Windows:** um instalador, uma janela própria. Não precisa ter Python.
+- **Modo navegador:** o código deste repositório, em **http://localhost:51555**.
 
 ---
 
-## Requisitos
+## Programa para Windows
+
+1. Baixe o `AgentsDashboard-Setup` mais recente em
+   [Releases](https://github.com/Delwser/AgentsDashboard/releases) e abra. Funciona no Windows 10 e 11 de
+   64 bits, instala só para o seu usuário e não pede administrador.
+2. O Windows pode mostrar **"O Windows protegeu o computador"**. Isso aparece porque o instalador não tem
+   uma assinatura digital, que é paga. Para continuar: **Mais informações → Executar assim mesmo**.
+3. Já usava o modo navegador? Na primeira abertura, escolha **Trazer dados** e aponte a pasta do painel.
+   Ela não é alterada. A opção também fica em **Personalizar**.
+
+O que já vem junto: Python, o reconhecimento de voz (desligado até você ligar) e o agente de e-mail.
+
+**Perto do relógio.** O **X** só esconde a janela: agentes, lembretes e a escuta por voz continuam. Clique
+no ícone para abrir de novo. No botão direito ficam **Abrir**, **Escuta por voz** e **Sair**. O ícone muda
+quando o microfone está aberto.
+
+**Instalar bibliotecas.** Se a pasta do agente tem um `requirements.txt`, o cadastro e a página dele mostram
+**Instalar bibliotecas**. O painel cria um ambiente `.venv` ali e instala o que o arquivo pede.
+
+**E-mails.** Na aba **E-mails**, use **Adicionar conta** com uma senha de app do Gmail. Para ter notas e
+resumos, clique em **Instalar a IA** (Ollama e um modelo de cerca de 2 GB).
+
+**Atualizar.** Quando sai uma versão nova, aparece um aviso com o link. Instale por cima: o programa é
+trocado e os seus dados ficam.
+
+**Desinstalar.** Pelas Configurações do Windows. Ele pergunta se é para apagar também os seus dados; a
+resposta padrão é não.
+
+**Onde ficam os dados:** `%LOCALAPPDATA%\AgentsDashboard`. As senhas de e-mail ficam no Cofre de Credenciais
+do Windows, nunca em arquivo.
+
+**O que usa a internet:**
+
+| Quando | Para onde |
+|---|---|
+| Uma vez por dia, para saber se há versão nova (dá para desligar em **Personalizar**) | GitHub. Nenhum dado seu é enviado |
+| **Instalar bibliotecas** | PyPI, ou o que o `requirements.txt` mandar |
+| **Instalar a IA** | winget e Ollama |
+| E-mails, se você cadastrar uma conta | Gmail |
+| Google Agenda, se você conectar | Google |
+
+A voz, as notas e os resumos funcionam no próprio PC. O que os seus agentes acessam depende deles.
+
+O programa e o modo navegador usam a mesma porta, então só um roda por vez. Para montar o instalador, veja
+[docs/programa.md](docs/programa.md).
+
+---
+
+## Modo navegador
+
+Os agentes, os e-mails e os seus dados ficam na pasta do painel, que abre no navegador.
+
+### Requisitos
 
 - **Windows 10 ou 11**
 - **Python 3.14** (o instalador oferece instalar pelo `winget` se faltar)
@@ -17,10 +68,6 @@ Tudo roda em **http://localhost:51555** e só aceita conexões da própria máqu
   oferece instalar.
 - Para ler o Gmail: verificação em duas etapas ligada e uma **senha de app** por conta
   (Conta Google → Segurança → Senhas de app).
-
----
-
-## Instalação
 
 ### 1. Baixar
 
@@ -57,7 +104,8 @@ cd modules\Email-Agent
 venv\Scripts\python configurar.py
 ```
 
-Escolha **Adicionar conta**, informe o e-mail e a senha de app. A senha é testada e guardada
+Ou, sem sair do painel, use **Adicionar conta** na aba **E-mails**. No `configurar.py`,
+escolha **Adicionar conta** e informe o e-mail e a senha de app. A senha é testada e guardada
 no **Cofre de Credenciais do Windows**: nunca fica em arquivo.
 
 ### 4. Primeiro uso
@@ -111,15 +159,47 @@ Passo a passo em [docs/google-agenda.md](docs/google-agenda.md).
 
 ---
 
+## Voz
+
+Inicie agentes falando: "Iniciar o email" → "Executando Email-agent". É opcional e vem desligada.
+
+1. No modo navegador, depois do `INSTALAR.bat`, dê dois cliques em `instalar_voz.bat` (cerca de 500 MB, uma vez só) e recarregue o
+   painel. No programa ela já vem instalada.
+2. Clique na engrenagem ao lado do microfone, no topo, e ligue **Usar voz**.
+3. Clique no microfone e fale. Pelo botão não precisa dizer o nome do assistente.
+
+Na página **Voz** ficam:
+
+- **Ativação por voz:** deixa o microfone sempre ligado, esperando o nome ("Alan, iniciar o email").
+  Funciona com o navegador fechado. O nome é configurável.
+- **Apelido** e **Pedir confirmação** de cada agente. Vale ligar a confirmação nos agentes sensíveis:
+  o assistente não reconhece quem está falando, e o som de um vídeo também pode acioná-lo.
+- **Testar:** mostra o que uma frase faria, sem iniciar nada.
+
+Por enquanto a voz só inicia agentes. Aceita iniciar, executar, rodar, abrir e ligar. Se mais de um
+agente combinar, ele pergunta qual; "parar" e "reiniciar" recebem "Não entendi".
+
+**Privacidade:** o reconhecimento roda no próprio PC. Nenhum áudio é gravado nem enviado, e o que for dito
+sem chamar o assistente é descartado. A internet só é usada na instalação.
+
+**Limites:** nos testes com voz real, cerca de 1 em cada 8 frases precisou ser repetida. O reconhecimento
+usa o processador por menos de 1 s a cada frase ouvida e cerca de 400 MB de memória. A resposta falada
+usa as vozes do Windows em português.
+
+Testes: `node --test frontend/tests/voice.test.mjs`.
+
+---
+
 ## Seus dados ficam só no seu PC
 
-Nenhum destes arquivos vai para o Git (estão no `.gitignore`), e são criados na primeira vez
-que você usa o painel:
+No programa, tudo fica em `%LOCALAPPDATA%\AgentsDashboard`. No modo navegador, fica na pasta do
+painel, nos arquivos abaixo. Eles são criados no primeiro uso e nenhum vai para o Git (estão no `.gitignore`):
 
 | Arquivo | Conteúdo |
 |---|---|
 | `backend/agents.json`, `tasks.json`, `commands.json`, `email.json` | Agentes, tarefas, comandos e ligação da aba E-mails |
 | `backend/google_client.json`, `google_token.json` | Credencial e login do Google Agenda |
+| `backend/voice.json` | Configuração da voz |
 | `backend/office.json` | Visual dos bonecos da aba Escritório |
 | `logs/` | Saída dos agentes |
 | `modules/Email-Agent/accounts.json` | Apelido, e-mail e cor de cada conta (sem senha) |
@@ -224,6 +304,11 @@ Cor do selo: 🔴 vermelho = agentes com erro · 🟢 verde = agentes rodando ·
 | GET | `/api/browse?path=` | Navegador de pastas |
 | GET | `/api/inspect?folder=` | Qual Python será usado para a pasta |
 | WS | `/ws` | Atualizações ao vivo |
+| GET / PUT | `/api/voice` | Estado e configuração da voz: `enabled`, `wake`, `name`, `mic`, `voice`, `volume` |
+| PUT | `/api/voice/agents/{id}` | Apelido e confirmação: `nick`, `confirm` |
+| POST | `/api/voice/listen` | Ouve uma frase (`{"test": true}` só mostra o que faria) |
+| POST | `/api/voice/cancel` | Para de ouvir |
+| POST | `/api/voice/sample` | Fala uma frase de exemplo |
 | GET | `/api/shells` | Shells disponíveis nesta máquina |
 | GET | `/api/terminals` | Terminais abertos |
 | POST | `/api/terminals` | Abre: `shell`, `cwd`, `agent_id`, `command`, `run_agent` |
@@ -249,14 +334,17 @@ painel, já que um shell dá controle total do computador.
 
 ```
 AgentsDashboard/
-├── INSTALAR.bat          # Instalador completo (painel + Email-Agent)
+├── INSTALAR.bat          # Instala o modo navegador (painel + Email-Agent)
+├── instalar_voz.bat      # Voz no modo navegador (opcional)
+├── construir.bat         # Gera o instalador do programa
 ├── abrir.bat, start.bat, stop.bat
 ├── backend/              # FastAPI: agentes, terminal, comandos, tarefas, e-mails
 │   └── tests/
 ├── frontend/             # HTML + JS puro (sem build)
 ├── extension/            # Extensão do Chrome (opcional)
-├── installer/            # Cadastro do Email-Agent no painel
-├── docs/                 # Guia do Google Agenda
+├── desktop/              # Janela, ícone do relógio e iniciador do programa
+├── installer/            # Montagem do programa e cadastro do Email-Agent
+├── docs/                 # Google Agenda e montagem do programa
 └── modules/
     └── Email-Agent/      # Leitura do Gmail + notas e resumo com IA local
 ```
@@ -265,8 +353,8 @@ AgentsDashboard/
 
 ```powershell
 venv\Scripts\python -m pip install -r requirements-dev.txt
-venv\Scripts\python -m pytest backend\tests -q
-node --test frontend/tests/office.test.mjs
+venv\Scripts\python -m pytest backend\tests desktop\tests -q
+node --test frontend/tests/
 ```
 
 ```powershell

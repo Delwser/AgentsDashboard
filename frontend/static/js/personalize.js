@@ -2,6 +2,7 @@
 // Every change applies right away and is saved by window.Appearance.
 import { icon, hydrateIcons } from './icons.js';
 import { esc } from './util.js';
+import { mountProgramPanel, programReady } from './program.js';
 
 const A = window.Appearance;
 
@@ -37,6 +38,7 @@ export class PersonalizePage {
       if (e.target.matches('[data-accent-custom]')) this._set({ accent: e.target.value.toLowerCase() });
     });
     this._sync();
+    programReady.then(info => mountProgramPanel(this.el.querySelector('[data-program]'), info));
   }
 
   _html() {
@@ -116,6 +118,8 @@ export class PersonalizePage {
           <button type="button" class="btn" data-test-modal>${icon('play', 14)} Ver prévia</button>
         </div>
       </section>
+
+      <div data-program></div>
     </div>`;
   }
 

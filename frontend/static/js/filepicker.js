@@ -5,11 +5,13 @@ import { esc } from './util.js';
 /**
  * Folder browser for picking an agent's .py script.
  *   new FilePicker(container, { start: 'C:\\Projetos', selected: 'scan.py', onSelect(folder, file) {} })
+ * With onFolder(path), it picks a folder instead: files are hidden and each folder opened is reported.
  */
 export class FilePicker {
-  constructor(container, { start = '', selected = '', onSelect = () => {} } = {}) {
+  constructor(container, { start = '', selected = '', onSelect = () => {}, onFolder = null } = {}) {
     this.container = container;
     this.onSelect = onSelect;
+    this.onFolder = onFolder;
     this.current = '';
     this.parent = '';
     this.selected = selected;
@@ -26,7 +28,7 @@ export class FilePicker {
         <div class="picker-bar">
           <button type="button" class="btn btn-icon btn-ghost btn-sm" data-up title="Pasta acima">${icon('up', 15)}</button>
           <input class="picker-path mono" type="text" spellcheck="false" placeholder="Unidades — cole um caminho e tecle Enter" />
-          <label class="picker-toggle" title="Esconder arquivos que não são .py">
+          <label class="picker-toggle" ${this.onFolder ? 'hidden' : ''} title="Esconder arquivos que não são .py">
             <input type="checkbox" checked /> só .py
           </label>
         </div>
@@ -78,15 +80,16 @@ export class FilePicker {
     this.entries = data.entries || [];
     this.pathInput.value = this.current;
     this._renderList(data.error);
+    this.onFolder?.(this.current);
   }
 
   _renderList(error) {
     const visible = this.entries
       .map((e, i) => ({ ...e, i }))
-      .filter(e => e.type !== 'file' || !this.onlyPy || e.is_python);
+      .filter(e => e.type !== 'file' || (!this.onFolder && (!this.onlyPy || e.is_python)));
 
     if (!visible.length) {
-      const msg = error || (this.entries.length ? 'Nenhum arquivo .py nesta pasta' : 'Pasta vazia');
+      const msg = error || (this.onFolder ? 'Nenhuma pasta aqui dentro' : this.entries.length ? 'Nenhum arquivo .py nesta pasta' : 'Pasta vazia');
       this.list.innerHTML = `<div class="picker-empty">${esc(msg)}</div>`;
       return;
     }
