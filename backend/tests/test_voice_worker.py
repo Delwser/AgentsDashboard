@@ -317,3 +317,25 @@ def test_works_without_the_video_library(monkeypatch):
     monkeypatch.setitem(sys.modules, "av", "de verdade")
     vw._allow_no_av()
     assert sys.modules["av"] == "de verdade"
+
+
+def test_speaking_still_works_after_the_microphone_was_opened():
+    """Opening it restarts PortAudio, which used to shut down the part of Windows that speaks: the process
+    died in the middle of the answer and nobody heard it."""
+    pytest.importorskip("winrt.windows.media.speechsynthesis")
+    pytest.importorskip("sounddevice")
+    code = """if 1:
+        import asyncio, numpy, sounddevice, voice_worker as w
+        speaker, mic = w.Speaker(numpy), w.Mic(sounddevice)
+        voices = speaker.voices()
+        for _ in range(3):
+            try:
+                mic.open("um microfone que nao existe")
+            except w.MicError:
+                pass
+            assert speaker.voices() == voices
+            if voices:
+                assert len(asyncio.run(speaker._wav("Oi", voices[0][0]))) > 1000
+        print("falou")"""
+    r = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "falou" in r.stdout, f"{r.returncode & 0xffffffff:#x} {r.stderr[-300:]}"

@@ -337,6 +337,10 @@ class Speaker:
 
     def __init__(self, np):
         self._np = np
+        # Opening the microphone restarts PortAudio, which releases COM on this thread. The voices need it:
+        # without a hold of our own, the next sentence kills the process. Same mode as PortAudio (2 = STA).
+        import ctypes
+        ctypes.windll.ole32.CoInitializeEx(None, 2)
 
     def voices(self) -> List[Tuple[str, str]]:
         try:
