@@ -53,6 +53,8 @@ export const voiceApi = {
   cancel: () => request('/voice/cancel', { method: 'POST' }),
   sample: () => request('/voice/sample', { method: 'POST' }),
   natural: () => request('/voice/natural', { method: 'POST' }),
+  commands: () => request('/voice/commands'),
+  setRoutines: routines => request('/voice/routines', { method: 'PUT', body: json({ routines }) }),
 };
 
 export const taskApi = {

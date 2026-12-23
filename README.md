@@ -162,7 +162,7 @@ Passo a passo em [docs/google-agenda.md](docs/google-agenda.md).
 
 ## Voz
 
-Inicie agentes falando: "Iniciar o email" → "Executando Email-agent". É opcional e vem desligada.
+Cuide dos agentes, dos e-mails e das tarefas falando: "Iniciar o email" → "Executando Email-agent". É opcional e vem desligada.
 
 1. No modo navegador, depois do `INSTALAR.bat`, dê dois cliques em `instalar_voz.bat` (cerca de 500 MB, uma vez só) e recarregue o
    painel. No programa ela já vem instalada.
@@ -175,15 +175,26 @@ Na página **Voz** ficam:
   Funciona com o navegador fechado. O nome é configurável.
 - **Apelido** e **Pedir confirmação** de cada agente. Vale ligar a confirmação nos agentes sensíveis:
   o assistente não reconhece quem está falando, e o som de um vídeo também pode acioná-lo.
-- **Testar:** mostra o que uma frase faria, sem iniciar nada.
+- **Rotinas:** uma frase sua que faz várias coisas em sequência, também em um horário. Já vem com "bom dia".
+- **Avisos falados:** agente que falhou e lembrete de tarefa, com horário de silêncio.
+- **O que dá para falar:** a lista completa de comandos.
+- **Testar:** mostra o que uma frase faria, sem fazer nada.
 
-Por enquanto a voz só inicia agentes. Aceita iniciar, executar, rodar, abrir e ligar. Se mais de um
-agente combinar, ele pergunta qual; "parar" e "reiniciar" recebem "Não entendi".
+| Assunto | Exemplos |
+|---|---|
+| Agentes | "Visão geral", "Listar agentes com erro", "Por que o scanner falhou?", "Iniciar todos os agentes", "Iniciar todos os agentes avançados", "Parar o email", "Parar tudo" |
+| E-mails | "Resumo de e-mail", "E-mails de prioridade", "E-mail total" |
+| Tarefas | "Tarefas de hoje", "Criar tarefa pagar a luz amanhã às 15h, prioridade alta", "Mudar a tarefa pagar a luz para sexta às 10h", "Adiar a tarefa pagar a luz uma hora", "Concluir tarefa pagar a luz" |
+| Outros | "Mudar para escritório", "Que horas são?", "Repete", "O que você sabe fazer?" |
+
+A frase não precisa ser igual. Em dúvida, o assistente pergunta "Você quis dizer…?", e iniciar ou parar todos
+sempre pede confirmação. Ler os e-mails leva alguns minutos: ele avisa que começou e fala quando termina
+(uma leitura de menos de 5 minutos é reaproveitada). Para interromper uma fala, clique no microfone.
 
 **Privacidade:** o reconhecimento roda no próprio PC. Nenhum áudio é gravado nem enviado, e o que for dito
 sem chamar o assistente é descartado. A internet só é usada para instalar a voz e baixar as vozes naturais.
 
-**Limites:** nos testes com voz real, cerca de 1 em cada 8 frases precisou ser repetida. O reconhecimento
+**Limites:** o reconhecimento erra às vezes, mais ainda com barulho: nos testes com voz de gente, cerca de 1 em cada 8 frases precisou ser repetida. O reconhecimento
 usa o processador por menos de 1 s a cada frase ouvida e cerca de 400 MB de memória.
 
 **Vozes naturais:** a resposta falada usa as vozes do Windows em português. Para uma voz mais parecida com gente,
@@ -309,8 +320,10 @@ Cor do selo: 🔴 vermelho = agentes com erro · 🟢 verde = agentes rodando ·
 | GET | `/api/browse?path=` | Navegador de pastas |
 | GET | `/api/inspect?folder=` | Qual Python será usado para a pasta |
 | WS | `/ws` | Atualizações ao vivo |
-| GET / PUT | `/api/voice` | Estado e configuração da voz: `enabled`, `wake`, `name`, `mic`, `voice`, `volume` |
+| GET / PUT | `/api/voice` | Estado e configuração da voz: `enabled`, `wake`, `name`, `mic`, `voice`, `volume`, `alerts` |
 | PUT | `/api/voice/agents/{id}` | Apelido e confirmação: `nick`, `confirm` |
+| GET | `/api/voice/commands` | O que dá para falar e usar nas rotinas |
+| PUT | `/api/voice/routines` | Troca a lista de rotinas (`routines`) |
 | POST | `/api/voice/listen` | Ouve uma frase (`{"test": true}` só mostra o que faria) |
 | POST | `/api/voice/cancel` | Para de ouvir |
 | POST | `/api/voice/sample` | Fala uma frase de exemplo |

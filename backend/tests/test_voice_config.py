@@ -6,7 +6,7 @@ import voice_config as vc
 
 
 def test_defaults_when_there_is_no_file():
-    assert vc.load() == {"enabled": False, "wake": False, "name": "Alan", "mic": "", "voice": "Daniel",
+    assert {k: v for k, v in vc.load().items() if k not in ("routines", "alerts", "ran")} == {"enabled": False, "wake": False, "name": "Alan", "mic": "", "voice": "Daniel",
                          "volume": 80, "agents": {}}
 
 

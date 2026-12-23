@@ -38,7 +38,7 @@ OTHER_ORDERS = frozenset(
 FILLER = frozenset("o a os as e ei oi por favor pra para mim ai agente".split())
 NOT_AN_ANSWER = frozenset("ou nem nenhum nenhuma".split())  # "Raptor A ou Raptor B" is our own question
 # Ways the model misheard a name, seen in the voice test.
-MISHEARD = {"alan": {"alun"}}
+MISHEARD = {"alan": {"alun", "alam"}}
 
 NAME_RATIO = 0.75
 VERB_RATIO = 0.83

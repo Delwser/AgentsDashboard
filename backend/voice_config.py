@@ -4,15 +4,19 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import threading
 from typing import Dict
 
 import paths
+import voice_routines
 from voice_text import FILLER, OTHER_ORDERS, VERBS, norm
 
 VOICE_FILE = paths.DATA / "voice.json"
 DEFAULTS: Dict = {"enabled": False, "wake": False, "name": "Alan", "mic": "", "voice": "Daniel",
-                  "volume": 80, "agents": {}}
+                  "volume": 80, "agents": {}, "routines": voice_routines.DEFAULT,
+                  "alerts": {"failures": True, "tasks": True, "quiet_from": "22:00", "quiet_to": "07:00"},
+                  "ran": {}}  # the day each routine last ran by itself
 MAX_NICK = 40
 
 _lock = threading.RLock()
@@ -36,6 +40,17 @@ def _check(field: str, value):
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
             raise Invalid("O volume vai de 0 a 100")
         return value
+    if field == "routines":
+        try:
+            return voice_routines.check(value)
+        except voice_routines.Bad as e:
+            raise Invalid(str(e)) from None
+    if field == "alerts":
+        return _alerts(value)
+    if field == "ran":
+        if not isinstance(value, dict) or not all(isinstance(v, str) for v in value.values()):
+            raise Invalid("Valor inválido")
+        return value
     if field not in ("name", "mic", "voice"):
         raise Invalid(f"Configuração desconhecida: {field}")
     if not isinstance(value, str) or len(value) > 200:
@@ -47,6 +62,18 @@ def _check(field: str, value):
             raise Invalid("O nome precisa ser uma palavra só, com 3 a 20 letras")
         if _reserved(words):
             raise Invalid("Esse nome é uma palavra de comando. Escolha outro")
+    return value
+
+
+def _alerts(value) -> Dict:
+    if not isinstance(value, dict) or set(value) - set(DEFAULTS["alerts"]):
+        raise Invalid("Valor inválido")
+    value = {**DEFAULTS["alerts"], **value}
+    if not isinstance(value["failures"], bool) or not isinstance(value["tasks"], bool):
+        raise Invalid("Valor inválido")
+    for end in ("quiet_from", "quiet_to"):
+        if not isinstance(value[end], str) or value[end] and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value[end]):
+            raise Invalid("Horário de silêncio inválido")
     return value
 
 

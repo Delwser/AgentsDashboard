@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+from typing import Callable
 
 import paths
 import task_rules as rules
@@ -15,6 +16,7 @@ import tasks
 
 PANEL_URL = "http://localhost:51555"
 MISSED_LIMIT = 3
+spoken: Callable = lambda tasks, now: None  # the voice assistant, when it is there
 
 
 def link(task_id: str = "") -> str:
@@ -63,6 +65,10 @@ def check(now: datetime, first_run: bool, send=notify) -> int:
             send(*msg)
         except Exception as e:  # noqa: BLE001
             print(f"[reminders] {e}")
+    try:
+        spoken(due, now)
+    except Exception as e:  # noqa: BLE001
+        print(f"[reminders] voz: {e}")
     return len(messages)
 
 

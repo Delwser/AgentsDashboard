@@ -2,7 +2,9 @@ import asyncio
 import json
 import threading
 import uuid
+import webbrowser
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Set
 
 import uvicorn
@@ -28,12 +30,13 @@ import tasks as tk
 import terminal as term
 import updates
 import voice
+import voice_commands
 import voice_config
 from models import (AgentAction, AgentCreate, AgentUpdate, AppQuit, AppSettings, AppShow, BulkAction, CommandCreate,
                     CommandUpdate, EmailAccount, EmailConfig, EmailLimit, EmailProfile, EmailRescore,
                     EmailRule, EmailSummary, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
                     TaskUpdate, TerminalCreate, TerminalUpdate, VoiceAgentSettings, VoiceListen,
-                    VoiceSettings)
+                    VoiceRoutines, VoiceSettings)
 from version import VERSION
 
 HOST = "127.0.0.1"  # local only: this API starts processes on this machine
@@ -85,6 +88,16 @@ async def status_broadcaster():
                 print(f"[broadcaster] {e}")
 
 
+async def voice_ticker():
+    """Routines with a time, and agents that failed, told by the voice assistant."""
+    while True:
+        await asyncio.sleep(10)
+        try:
+            await asyncio.to_thread(voice_service.tick, datetime.now())
+        except Exception as e:  # keep the loop alive no matter what
+            print(f"[voz] {e}")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     term.set_loop(asyncio.get_running_loop())
@@ -111,6 +124,20 @@ async def lifespan(_app: FastAPI):
     await asyncio.to_thread(voice_service.start,
                             show_voice,
                             lambda: from_thread(broadcast_agents()))
+
+    def navigate(route):
+        """"Mudar para tarefas": in the program's window, or in the pages open in the browser."""
+        if paths.PROGRAM:
+            program.show(route)
+        elif manager.active:
+            from_thread(manager.broadcast({"type": "navigate", "route": route}))
+        else:
+            webbrowser.open(f"{reminders.PANEL_URL}/{route}")
+
+    voice_service.actions.navigate = navigate
+    voice_service.actions.tasks_changed = lambda: from_thread(manager.broadcast({"type": "tasks"}))
+    reminders.spoken = voice_service.reminder
+    voice_task = asyncio.create_task(voice_ticker())
     closing = threading.Event()
     if paths.PROGRAM:
         threading.Thread(target=updates.check_forever, args=(closing.wait,), daemon=True).start()
@@ -118,6 +145,7 @@ async def lifespan(_app: FastAPI):
     closing.set()
     await asyncio.to_thread(voice_service.stop)
     task.cancel()
+    voice_task.cancel()
     rem_task.cancel()
     gcal_task.cancel()
     await asyncio.to_thread(agent_libs.stop_all)
@@ -331,6 +359,19 @@ def api_voice():
 def api_voice_set(body: VoiceSettings):
     voice_config.update(**body.model_dump(exclude_none=True))
     voice_service.refresh()
+    return voice_service.snapshot()
+
+
+@app.get("/api/voice/commands")
+def api_voice_commands():
+    """What can be said, and what a routine can do."""
+    return {"commands": [{"id": c.id, "group": c.group, "title": c.title, "examples": c.examples, "step": c.step}
+                         for c in voice_commands.COMMANDS], "pages": voice_commands.PAGE_TITLES}
+
+
+@app.put("/api/voice/routines")
+def api_voice_set_routines(body: VoiceRoutines):
+    voice_service.set_routines(body.routines)
     return voice_service.snapshot()
 
 

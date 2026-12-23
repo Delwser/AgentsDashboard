@@ -57,6 +57,8 @@ function connect() {
     const msg = JSON.parse(e.data);
     if (msg.type === 'agents_update') applyAgents(msg.agents);
     if (msg.type === 'voice') applyVoice(msg);
+    if (msg.type === 'navigate') location.hash = msg.route; // "Alan, mudar para tarefas"
+    if (msg.type === 'tasks') { state.tasksPage?.reload(); refreshTaskBadge(); } // changed by voice
   };
   ws.onclose = () => {
     clearInterval(ws._ping);

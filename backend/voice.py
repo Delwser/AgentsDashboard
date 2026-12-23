@@ -1,7 +1,8 @@
 """The voice assistant: keeps the voice process alive, leads the conversation and starts the agents.
 
-The process (voice_worker.py) only hears and speaks. What it hears is only ever used to pick one of
-the registered agents. Talk that isn't addressed to the assistant is dropped: not kept, not logged.
+The process (voice_worker.py) only hears and speaks. What it hears only picks one of the known orders
+(voice_commands.py), done by voice_actions.py. Talk that isn't addressed to the assistant is dropped:
+not kept, not logged.
 """
 from __future__ import annotations
 
@@ -13,13 +14,19 @@ import sys
 import threading
 import time
 from collections import deque
-from typing import Callable, Dict, List, Optional
+from datetime import datetime
+from typing import Callable, Dict, List, Optional, Sequence
 
 import agent_manager as am
 import paths
 import voice_config
 import voice_natural
-from voice_text import VoiceAgent, hints, is_yes, norm, pick, refuses, understand
+import voice_routines
+import voice_tasks
+from voice_actions import Actions, Problem, Reply
+from voice_commands import QUIT, Order, interpret, wants_yes
+from voice_reports import names
+from voice_text import FILLER, Intent, VoiceAgent, hints, is_yes, norm, pick, refuses
 
 MODEL_FILE = paths.MODELS / "voz-small" / "model.bin"
 LIBRARIES = ("faster_whisper", "sounddevice", "winrt")
@@ -29,6 +36,8 @@ CHECK_S = 1.5         # the agent must survive this long before we say it is run
 RESTART_S = (2, 4, 8)
 STABLE_S = 60
 HISTORY = 20
+ALERT_S = 600         # the same agent failing over and over is told once in this long
+PENDING = 5           # things to say later, at most
 NO_LIBS = 3           # exit code of voice_worker.py
 _installed = False
 
@@ -115,8 +124,15 @@ class VoiceService:
         self.expecting = False              # an answer to a `listen` is on its way
         self._testing = False
         self._test: Optional[Dict] = None
-        self._question = None               # ("choose", [agents]) | ("confirm", agent)
-        self._starting = False
+        self._question = None               # ("choose", [agents]) | ("confirm", agent) | ("reply", Reply)
+        self._starting = False              # an order is being carried out
+        self._pending: deque = deque(maxlen=PENDING)  # replies waiting for the conversation to end
+        self._last = ""                     # what "repete" repeats
+        self._crashes: Optional[Dict[str, tuple]] = None  # failures already seen; None until the first look
+        self._alerted: Dict[str, datetime] = {}
+        self.actions = Actions(self._announce, check_s)
+        self.actions.agents_changed = lambda: self._agents_changed()
+        self.actions.failure_told = self._failure_told
 
     # ── for the dashboard ──
     def start(self, show: Callable, agents_changed: Callable) -> None:
@@ -163,6 +179,7 @@ class VoiceService:
     def cancel(self) -> None:
         with self._lock:
             self._forget()
+            self._pending.clear()
             if self._worker:
                 self._worker.send({"cmd": "cancel"})
             self._changed()
@@ -179,8 +196,85 @@ class VoiceService:
             self.refresh()
         voice_natural.install(self._changed, done)
 
+    def set_routines(self, value) -> None:
+        with self._lock:
+            before = voice_config.load()
+            try:
+                routines = voice_routines.check(value)
+            except voice_routines.Bad as e:
+                raise voice_config.Invalid(str(e)) from None
+            for phrase in (p for r in routines for p in r["phrases"]):
+                order = interpret(phrase, before["name"], self._agents(before), addressed=True)
+                if order.sure and (order.id != "intent" or order.intent.kind in ("start", "choose")):
+                    raise voice_config.Invalid(f"“{phrase}” já é um comando. Escolha outra frase")
+            now, ids = datetime.now(), {r["id"] for r in routines}
+            ran = {k: v for k, v in before["ran"].items() if k in ids}
+            ran.update({rid: now.date().isoformat() for rid in voice_routines.passed(before["routines"], routines, now)})
+            voice_config.update(routines=routines, ran=ran)
+            self._changed()
+
+    # ── speaking on its own ──
+    def tick(self, now: datetime) -> None:
+        """Every few seconds: routines whose time has come, and agents that failed."""
+        with self._lock:
+            cfg = voice_config.load()
+            self._tell_failures(cfg, now)
+            if not self._free():
+                return
+            due = voice_routines.due(cfg["routines"], cfg["ran"], now)
+            if due:
+                routine = due[0]  # the next one waits for the next tick
+                voice_config.update(ran={**cfg["ran"], routine["id"]: now.date().isoformat()})
+                self._work(lambda: self.actions.routine(routine, spoken=False), "")
+
+    def reminder(self, tasks: Sequence[Dict], now: datetime) -> None:
+        """Tasks whose reminder has just gone out as a notification."""
+        alerts = voice_config.load()["alerts"]
+        if not tasks or not alerts["tasks"] or voice_routines.is_quiet(alerts, now):
+            return
+        said = [voice_tasks.describe({**t, "priority": "none", "remind": 0}, now) for t in tasks]
+        self._announce(Reply(f"Lembrete: {'; '.join(said)}." if len(said) <= 3 else f"Você tem {len(said)} lembretes de tarefas."))
+
+    @staticmethod
+    def _crashed_now() -> Dict[str, tuple]:
+        return {a["id"]: (a["name"], a["started_at"], a["stopped_at"]) for a in am.list_agents()
+                if a["pid"] is None and a["status"] == "crashed"}
+
+    def _tell_failures(self, cfg: Dict, now: datetime) -> None:
+        seen, self._crashes = self._crashes, self._crashed_now()
+        if seen is None or not cfg["alerts"]["failures"] or voice_routines.is_quiet(cfg["alerts"], now):
+            return
+        new = {k: v[0] for k, v in self._crashes.items() if seen.get(k) != v
+               and (k not in self._alerted or (now - self._alerted[k]).total_seconds() >= ALERT_S)}
+        if new:
+            self._alerted.update({k: now for k in new})
+            self._announce(Reply(f"Atenção: {names(list(new.values()))} {'falhou' if len(new) == 1 else 'falharam'}."))
+
+    def _failure_told(self, agent_id: str) -> None:
+        """The person already heard about this one."""
+        with self._lock:
+            crash = self._crashed_now().get(agent_id)
+            if crash and self._crashes is not None:
+                self._crashes[agent_id] = crash
+
+    def _announce(self, reply: Reply) -> None:
+        with self._lock:
+            if self._worker and reply.text:
+                self._pending.append(reply)
+                self._flush()
+
+    def _free(self) -> bool:
+        """Nobody is talking, and nothing is being done."""
+        return bool(self._worker and self._ready_at is not None and not self.expecting and not self._starting
+                    and self._state in ("idle", "waiting"))
+
+    def _flush(self) -> None:
+        if self._pending and self._free():
+            self._tell(self._pending.popleft(), "")
+
     def snapshot(self) -> Dict:
         cfg = voice_config.load()
+        cfg.pop("ran")
         with self._lock:
             state = self._state
             if self._starting:
@@ -208,6 +302,7 @@ class VoiceService:
             self._worker.stop()
         self._worker, self._ready_at, self._state, self._error = None, None, "off", None
         self._failures, self._restarting, self._dead = 0, False, False
+        self._pending.clear()
         self._forget()
 
     def _forget(self) -> None:
@@ -271,6 +366,8 @@ class VoiceService:
                 if self._error["code"] == "mic":
                     self._forget()
             self._changed()
+            if kind in ("ready", "state"):
+                self._flush()
 
     def _on_text(self, text: str, direct: bool) -> None:
         if direct != self.expecting or self._starting:
@@ -281,11 +378,35 @@ class VoiceService:
         if question and not testing:
             self._on_answer(text, question, cfg)
             return
-        intent = understand(text, cfg["name"], self._agents(cfg), addressed=direct)
+        order = interpret(text, cfg["name"], self._agents(cfg), direct, voice_routines.spoken(cfg["routines"]))
+        intent = order.intent
         if testing:
             self._test = {"text": text, "kind": intent.kind, "agents": [a.name for a in intent.agents]}
+            if order.id != "intent":
+                self._test = {"text": text, "kind": "command" if order.sure else "maybe",
+                              "agents": [a.name for a in order.options], "title": self.actions.title(order)}
             self._changed()
-        elif intent.kind == "called":
+        elif order.id == "repeat":
+            self._tell(Reply(self._last or "Ainda não falei nada."), text)
+        elif order.id != "intent":
+            self._obey(order, text)
+        else:
+            self._on_intent(intent, text, cfg)
+
+    def _obey(self, order: Order, heard: str) -> None:
+        def do() -> Reply:
+            if order.id != "routine":
+                return self.actions.do(order)
+            routine = next((r for r in voice_config.load()["routines"] if r["id"] == order.arg), None)
+            return self.actions.routine(routine, spoken=True) if routine else Reply("Essa rotina não existe mais.")
+        if order.sure or order.id in ("stop", "restart", "why"):  # these ask about the agent themselves
+            self._work(do, heard)
+        else:
+            title = self.actions.title(order)
+            self._tell(Reply(f"Você quis dizer: {title[:1].lower()}{title[1:]}?", lambda said: do() if wants_yes(said) else None), heard)
+
+    def _on_intent(self, intent: Intent, text: str, cfg: Dict) -> None:
+        if intent.kind == "called":
             self._listen(ANSWER_S)
             self._changed()
         elif intent.kind == "unclear":
@@ -303,7 +424,14 @@ class VoiceService:
 
     def _on_answer(self, text: str, question, cfg: Dict) -> None:
         kind, about = question
-        if refuses(norm(text), about if kind == "choose" else (about,)):
+        if kind == "reply":
+            words = norm(text)
+            drops = words and all(w in QUIT or w in FILLER or w in ("nenhum", "nenhuma", "la", "pra", "obrigado", "obrigada") for w in words)
+            if drops:
+                self._say(about.no, text)
+            else:
+                self._work(lambda: about.answer(text) or Reply(about.no if words[:1] == ["nao"] else "Não entendi"), text)
+        elif refuses(norm(text), about if kind == "choose" else (about,)):
             self._say("Cancelado", text)
         elif kind == "choose":
             agent = pick(text, about)
@@ -343,49 +471,53 @@ class VoiceService:
             self._start_agent(agent, heard)
 
     def _start_agent(self, agent: VoiceAgent, heard: str) -> None:
+        def start() -> Reply:
+            return Reply("Não encontrei esse agente" if self._current(agent) is None else self.actions.start_one(agent))
+        self._work(start, heard, f"Não consegui iniciar {agent.name}")
+
+    def _work(self, do: Callable[[], Reply], heard: str, failed: str = "Não consegui fazer isso") -> None:
+        """Out of the way of the voice process: it may take a while."""
         self._starting = True
         self._changed()
-        threading.Thread(target=self._start_and_tell, args=(agent, heard), daemon=True, name="voice-start").start()
 
-    def _start_and_tell(self, agent: VoiceAgent, heard: str) -> None:
-        try:
-            reply = self._try_start(agent)
-        except Exception as e:  # noqa: BLE001 - the person is waiting for an answer
-            print(f"[voz] início falhou: {type(e).__name__}: {e}")
-            reply = f"Não consegui iniciar {agent.name}"
-        with self._lock:
-            self._starting = False
-            self._say(reply, heard)
-        self._agents_changed()
-
-    def _try_start(self, agent: VoiceAgent) -> str:
-        if self._current(agent) is None:
-            return "Não encontrei esse agente"
-        try:
-            am.start_default(agent.id)
-        except am.Conflict:
-            return f"{agent.name} já está rodando"
-        self._agents_changed()
-        end = time.monotonic() + self._check_s
-        while time.monotonic() < end:
-            time.sleep(0.05)
-            now = am.get_agent(agent.id)
-            if now["pid"] is None and now["status"] != "running":  # ended, and its watcher noted how
-                ok = now["status"] == "stopped" and now["exit_code"] == 0
-                return f"{agent.name} já terminou" if ok else f"Não consegui iniciar {agent.name}"
-        return f"Executando {agent.name}" if now["pid"] is not None else f"Não consegui iniciar {agent.name}"
+        def run() -> None:
+            try:
+                reply = do()
+            except (am.NotFound, am.Conflict, am.Invalid, Problem) as e:
+                reply = Reply(str(e).rstrip(".") + ".")
+            except Exception as e:  # noqa: BLE001 - the person is waiting for an answer
+                print(f"[voz] {type(e).__name__}: {e}")
+                reply = Reply(failed)
+            for agent_id, crash in self._crashed_now().items():
+                if crash[0] in reply.text:
+                    self._failure_told(agent_id)
+            with self._lock:
+                self._starting = False
+                self._tell(reply, heard)
+                if not reply.text:
+                    self._flush()  # otherwise, once this one is spoken
+            self._agents_changed()
+        threading.Thread(target=run, daemon=True, name="voice-order").start()
 
     # ── talking ──
     def _listen(self, seconds: float) -> None:
         self.expecting = True
         self._worker.send({"cmd": "listen", "seconds": seconds, "beep": True})
 
+    def _tell(self, reply: Reply, heard: str) -> None:
+        if not reply.text:
+            self._changed()  # the answer comes by itself in a moment
+        elif reply.answer:
+            self._ask(reply.text, ("reply", reply), heard)
+        else:
+            self._say(reply.text, heard)
+
     def _ask(self, text: str, question, heard: str) -> None:
         self._say(text, heard, listen=ANSWER_S)
         self._question = question
 
     def _say(self, text: str, heard: Optional[str] = None, listen: int = 0) -> None:
-        self._question, self.expecting = None, bool(listen and self._worker)
+        self._question, self.expecting, self._last = None, bool(listen and self._worker), text
         if heard is not None:
             self._history.appendleft({"at": time.strftime("%H:%M"), "heard": heard, "did": text})
         if self._worker:

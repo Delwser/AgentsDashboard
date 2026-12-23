@@ -50,3 +50,37 @@
 .vz-row span { color: var(--text-2); overflow-wrap: anywhere; }
 .vz-row b { grid-column: 2; font-weight: 600; }
 @media (max-width: 720px) { .vz-agent { grid-template-columns: 1fr; gap: 8px; } }
+
+/* Rotinas, avisos e lista de comandos. */
+.page-voice [data-routines] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: start; }
+.vz-label { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.vz-routine, .vz-form { width: 100%; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+.vz-routine { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(200px, 1.4fr) auto; gap: 14px; align-items: start; }
+.vz-routine strong { display: block; overflow-wrap: anywhere; }
+.vz-routine small { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; color: var(--text-3); }
+.vz-routine ol { margin: 0; padding-left: 20px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.vz-tools { display: flex; gap: 6px; }
+.vz-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; border-color: var(--border-strong); }
+.vz-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.vz-steps li { display: grid; grid-template-columns: auto minmax(120px, 1fr) minmax(0, 1.2fr) auto; gap: 10px; align-items: center; min-height: 34px; counter-increment: step; }
+.vz-steps li::before { content: counter(step) "."; color: var(--text-3); }
+.vz-steps li .vz-tools { grid-column: 4; gap: 0; }
+.vz-when { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.vz-when[hidden] { display: none; }
+.vz-when .input, .vz-quiet .input { width: auto; }
+.vz-when .tk-days { flex-wrap: wrap; margin-top: 0; }
+.vz-when .tk-days button { width: 38px; }
+.vz-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vz-commands details + details { border-top: 1px solid var(--border); }
+.vz-commands summary { padding: 9px 0; cursor: pointer; font-weight: 600; }
+.vz-commands dl { display: grid; gap: 2px; margin: 0 0 12px; font-size: 13px; }
+.vz-commands dt { margin-top: 7px; }
+.vz-commands dd { margin: 0; color: var(--text-3); overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .vz-routine { grid-template-columns: 1fr; }
+  .vz-steps li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .vz-steps li > .input { grid-column: 2 / -1; grid-row: 2; }
+  .vz-steps li .vz-tools { grid-column: 3; }
+}
+.vz-form > *, .vz-steps li > * { min-width: 0; }
+.vz-form > .vz-tools { flex-wrap: wrap; }

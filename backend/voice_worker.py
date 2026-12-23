@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -19,6 +20,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 import paths
 import voice_natural
+from voice_when import in_words
 
 NATURAL_GAIN = 1.5   # they are recorded about 3 dB lower than the Windows voices
 MODEL_DIR = paths.MODELS / "voz-small"
@@ -30,6 +32,7 @@ KEEP_S = 1.0         # kept while nobody speaks, so the start of a sentence isn'
 WINDOW_S = 10        # audio the model looks at (its default is 30): about 3x faster
 MAX_S = WINDOW_S - 1
 RETRY_MIC_S = 5
+TAIL_S = 0.3         # silence after a sentence, so cutting the sound at its end cuts nothing
 NO_LIBS = 3          # exit code
 
 
@@ -83,6 +86,14 @@ class Loop:
         self.direct_until: Optional[float] = None  # set while a `listen` is open
         self._retry_at: Optional[float] = None     # set while the microphone is failing
         self._state = "idle"
+        self._hushed = threading.Event()
+
+    def order(self, o: Optional[dict]) -> None:
+        """From the thread that reads the dashboard. Someone wanting silence can't wait for the queue."""
+        if o is None or o.get("cmd") == "cancel":
+            self._hushed.set()
+            self.speaker.hush()
+        self.inbox.put(o)
 
     def run(self) -> None:
         while self.step():
@@ -124,6 +135,8 @@ class Loop:
         self._listen(o.get("seconds", 8), bool(o.get("beep")))
 
     def _do_cancel(self, _o: dict) -> None:
+        self._hushed.clear()
+        self.speaker.unhush()
         self.direct_until = None
         self.seg.reset()
         self._rest()
@@ -131,14 +144,20 @@ class Loop:
     def _do_say(self, o: dict) -> None:
         self.direct_until = None
         self._show("speaking")
-        try:
-            self.speaker.say(o.get("text", ""), self.cfg["voice"], self.cfg["volume"])
-        except VoiceError as e:
-            self._error("voice", str(e))
+        parts, problem = sentences(o.get("text", "")), None
+        for part, then in zip(parts, [*parts[1:], ""]):
+            if self._hushed.is_set():
+                break
+            try:
+                self.speaker.say(part, self.cfg["voice"], self.cfg["volume"], then)
+            except VoiceError as e:
+                problem = problem or str(e)
+        if problem:
+            self._error("voice", problem)
         if self.mic.is_open:
             self.mic.drain()  # what it just heard was itself
         self.seg.reset()
-        if o.get("listen"):
+        if o.get("listen") and not self._hushed.is_set():
             self._listen(o["listen"], beep=False)
         else:
             self._rest()
@@ -220,6 +239,11 @@ class Loop:
 
     def _error(self, code: str, msg: str) -> None:
         self.send({"ev": "error", "code": code, "msg": msg})
+
+
+def sentences(text: str) -> List[str]:
+    """Said one at a time: the first comes out sooner, and it can be stopped in between."""
+    return [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
 
 
 def choose_voice(wanted: str, voices: Sequence[Tuple[str, str]]) -> Optional[str]:
@@ -340,11 +364,30 @@ def _synth(folder: Path):
     return Synth(folder)
 
 
+def play(wav: bytes, stop: threading.Event) -> None:
+    """Until the end, or until `stop`. (winsound can't be interrupted when playing from memory.)"""
+    import ctypes
+    import io
+    import wave
+    with wave.open(io.BytesIO(wav)) as r:
+        seconds = r.getnframes() / r.getframerate()
+    memory, now, no_default = 0x4, 0x1, 0x2
+    sound = ctypes.WinDLL("winmm").PlaySoundW
+    sound.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32]
+    if not sound(wav, None, memory | now | no_default):
+        raise RuntimeError("PlaySound")
+    try:
+        stop.wait(seconds)
+    finally:
+        sound(None, None, 0)  # before `wav` goes away
+
+
 class Speaker:
     """Windows voices and, once downloaded, the natural ones; works offline."""
 
     def __init__(self, np):
         self._np, self._natural = np, None
+        self._stop, self._ahead = threading.Event(), None
         # Opening the microphone restarts PortAudio, which releases COM on this thread. The voices need it:
         # without a hold of our own, the next sentence kills the process. Same mode as PortAudio (2 = STA).
         import ctypes
@@ -380,8 +423,14 @@ class Speaker:
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setparams(params)
-            w.writeframes(samples.tobytes())
+            w.writeframes(samples.tobytes() + bytes(int(params.framerate * TAIL_S) * params.nchannels * 2))
         return out.getvalue()
+
+    def hush(self) -> None:
+        self._stop.set()
+
+    def unhush(self) -> None:
+        self._stop.clear()
 
     def prepare(self, voice: str) -> None:
         """Opens the natural voice ahead of the first answer (it takes about 1 s), or lets go of its memory."""
@@ -394,10 +443,32 @@ class Speaker:
                 print(f"[voz] voz natural: {type(e).__name__}: {e}", file=sys.stderr)
 
     def _play(self, wav: bytes, volume: float) -> None:
-        import winsound
-        winsound.PlaySound(self._louder(wav, volume), winsound.SND_MEMORY)
+        play(self._louder(wav, volume), self._stop)
 
-    def say(self, text: str, voice: str, volume: int) -> None:
+    def _natural_wav(self, text: str, style: str) -> bytes:
+        """The one being made since the last sentence, if it is this one."""
+        ahead, self._ahead = self._ahead, None
+        if ahead:
+            ahead[1].join()
+            if ahead[0] == (text, style) and ahead[2]:
+                return ahead[2][0]
+        return self._natural.wav(in_words(text), style)
+
+    def _make_ahead(self, text: str, style: str) -> None:
+        """While one sentence plays, make the next: no pause between them."""
+        made, synth = [], self._natural
+
+        def work() -> None:
+            try:
+                made.append(synth.wav(in_words(text), style))
+            except Exception:  # noqa: BLE001 - it is tried again, and told, when its turn comes
+                pass
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        self._ahead = ((text, style), t, made)
+
+    def say(self, text: str, voice: str, volume: int, then: str = "") -> None:
+        """`then`: the sentence that comes next, if any."""
         import asyncio
         natural, problem = voice_natural.find(voice), None
         if natural:
@@ -405,7 +476,9 @@ class Speaker:
             if voice_natural.ready():
                 try:
                     self._natural = self._natural or _synth(voice_natural.FOLDER)
-                    wav = self._natural.wav(text, natural.style)
+                    wav = self._natural_wav(text, natural.style)
+                    if then:
+                        self._make_ahead(then, natural.style)
                 except Exception as e:  # noqa: BLE001 - whatever happened, someone still has to speak
                     print(f"[voz] voz natural: {type(e).__name__}: {e}", file=sys.stderr)
                     self._natural, problem = None, type(e).__name__
@@ -483,8 +556,8 @@ def main() -> int:
             except ValueError:
                 continue
             if isinstance(order, dict):
-                loop.inbox.put(order)
-        loop.inbox.put(None)
+                loop.order(order)
+        loop.order(None)
 
     threading.Thread(target=read_orders, daemon=True).start()
     loop.run()

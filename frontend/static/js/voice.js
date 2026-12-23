@@ -3,7 +3,8 @@ import { voiceApi } from './api.js';
 import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { esc } from './util.js';
-import { micView, naturalView, testResult } from './voice-view.js';
+import { VoiceRoutines } from './voice-routines.js';
+import { groups, micView, naturalView, testResult } from './voice-view.js';
 
 export class VoiceButton {
   constructor(root) {
@@ -48,6 +49,7 @@ export class VoicePage {
     this.el = root.querySelector('.page-voice');
     this.el.addEventListener('click', e => this._onClick(e));
     this.el.addEventListener('change', e => this._onChange(e));
+    this.routines = new VoiceRoutines(this.el.querySelector('[data-routines]'), { agents, saved: v => this._done(v) });
     this._sync();
     this._load();
   }
@@ -56,12 +58,16 @@ export class VoicePage {
 
   onVoice(v) { this.v = v; this._sync(); }
 
-  onAgents() { this._rows(); }
+  onAgents() { this._rows(); this.routines.onAgents(); }
 
   async _load() {
     try {
       const v = await voiceApi.get();
-      if (!this.gone) this.onVoice(v);
+      const catalog = await voiceApi.commands();
+      if (this.gone) return;
+      this.onVoice(v);
+      this._commands(catalog);
+      this.routines.onCatalog(catalog);
     } catch (e) {
       if (this.gone) return;
       this.el.querySelector('[data-missing]').hidden = false;
@@ -75,7 +81,7 @@ export class VoicePage {
       <div class="page-head">
         <div>
           <h1>Voz</h1>
-          <p>Fale para iniciar um agente. O reconhecimento roda neste PC: nenhum áudio é gravado nem enviado.</p>
+          <p>Fale para cuidar dos agentes, dos e-mails e das tarefas. O reconhecimento roda neste PC: nenhum áudio é gravado nem enviado.</p>
         </div>
       </div>
 
@@ -142,11 +148,47 @@ export class VoicePage {
           </div>
         </section>
 
+        <section class="panel">
+          <div class="panel-head"><h2>${icon('wand', 15)} Rotinas</h2></div>
+          <div class="vz-body">
+            <p class="hint">Uma frase sua que faz várias coisas em sequência. Também pode rodar sozinha em um horário.</p>
+            <div data-routines></div>
+          </div>
+        </section>
+
+        <div class="vz-cols">
+          <section class="panel">
+            <div class="panel-head"><h2>${icon('bell', 15)} Avisos falados</h2></div>
+            <div class="vz-body">
+              <label class="switch-row">
+                <span><strong>Agente que falhou</strong><small>Avisa quando um agente para com erro.</small></span>
+                <input type="checkbox" class="switch" data-alert-set="failures" />
+              </label>
+              <label class="switch-row">
+                <span><strong>Lembrete de tarefa</strong><small>Fala junto com a notificação do Windows.</small></span>
+                <input type="checkbox" class="switch" data-alert-set="tasks" />
+              </label>
+              <div class="field"><span class="vz-label">Ficar em silêncio</span>
+                <div class="vz-quiet">das <input type="time" class="input" data-alert-set="quiet_from" aria-label="Início do silêncio" />
+                  às <input type="time" class="input" data-alert-set="quiet_to" aria-label="Fim do silêncio" /></div>
+                <small class="vz-err" data-err="alerts" role="alert"></small>
+                <small class="hint">Vale para os avisos. Rotinas com horário tocam sempre. Deixe vazio para avisar a qualquer hora.</small></div>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>${icon('info', 15)} O que dá para falar</h2></div>
+            <div class="vz-body">
+              <p class="hint">Não precisa ser igual: ele entende variações. Quando fica em dúvida, pergunta.</p>
+              <div class="vz-commands" data-commands></div>
+            </div>
+          </section>
+        </div>
+
         <div class="vz-cols">
           <section class="panel">
             <div class="panel-head"><h2>${icon('sparkles', 15)} Testar</h2></div>
             <div class="vz-body">
-              <p class="hint">Fale uma frase para ver o que seria feito. Nada é iniciado.</p>
+              <p class="hint">Fale uma frase para ver o que seria feito. Nada é feito.</p>
               <button type="button" class="btn btn-primary" data-do="test">${icon('mic', 14)} <span>Falar</span></button>
               <div class="vz-test" data-test aria-live="polite"></div>
             </div>
@@ -178,6 +220,12 @@ export class VoicePage {
       else if (el !== document.activeElement) el.value = v[el.dataset.set];
     }
     q('[data-set="wake"]').disabled = !v.enabled;
+    for (const el of this.el.querySelectorAll('[data-alert-set]')) {
+      const value = v.alerts?.[el.dataset.alertSet];
+      if (el.type === 'checkbox') el.checked = !!value;
+      else if (el !== document.activeElement) el.value = value ?? '';
+    }
+    this.routines.onVoice(v);
     this._natural(naturalView(v.natural));
     const ready = v.enabled && ['idle', 'waiting'].includes(v.state);
     q('[data-do="sample"]').disabled = !ready;
@@ -187,9 +235,15 @@ export class VoicePage {
     q('[data-test]').innerHTML = !v.enabled ? '<p class="hint">Ligue “Usar voz” para testar.</p>'
       : v.test ? `${v.test.text ? `<p>Ouvi: “${esc(v.test.text)}”</p>` : ''}<p><b>${esc(testResult(v.test))}</b></p>` : '';
     q('[data-history]').innerHTML = v.history.length
-      ? v.history.map(h => `<div class="vz-row"><time>${esc(h.at)}</time><span>“${esc(h.heard)}”</span><b>${esc(h.did)}</b></div>`).join('')
+      ? v.history.map(h => `<div class="vz-row"><time>${esc(h.at)}</time><span>${h.heard ? `“${esc(h.heard)}”` : 'Aviso'}</span><b>${esc(h.did)}</b></div>`).join('')
       : '<p class="hint">Nada ainda. A lista some quando o painel é reiniciado.</p>';
     this._rows();
+  }
+
+  _commands({ commands }) {
+    this.el.querySelector('[data-commands]').innerHTML = groups(commands).map(([name, list], i) => `
+      <details${i ? '' : ' open'}><summary>${esc(name)}</summary><dl>${list.map(c =>
+        `<dt>${esc(c.title)}</dt><dd>${c.examples.map(x => `“${esc(x)}”`).join('<br>')}</dd>`).join('')}</dl></details>`).join('');
   }
 
   _natural(n) {
@@ -241,6 +295,7 @@ export class VoicePage {
   async _onChange(e) {
     const row = e.target.closest('[data-agent]');
     if (row) return this._saveAgent(row, e.target);
+    if (e.target.dataset.alertSet) return this._saveAlert(e.target);
     const field = e.target.dataset.set;
     if (!field) return;
     const el = e.target;
@@ -251,6 +306,18 @@ export class VoicePage {
       this._done(await voiceApi.set({ [field]: value }));
     } catch (ex) {
       if (err) err.textContent = ex.message; else toast(ex.message, 'error');
+      if (el.type === 'checkbox') el.checked = !el.checked;
+    }
+  }
+
+  async _saveAlert(el) {
+    const err = this.el.querySelector('[data-err="alerts"]');
+    err.textContent = '';
+    try {
+      const value = el.type === 'checkbox' ? el.checked : el.value;
+      this._done(await voiceApi.set({ alerts: { ...this.v.alerts, [el.dataset.alertSet]: value } }));
+    } catch (ex) {
+      err.textContent = ex.message;
       if (el.type === 'checkbox') el.checked = !el.checked;
     }
   }

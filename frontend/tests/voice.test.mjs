@@ -1,7 +1,7 @@
 // Run: node --test frontend/tests/voice.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { micView, naturalView, testResult } from '../static/js/voice-view.js';
+import { groups, micView, move, naturalView, phrasesOf, stepLabel, testResult, whenLabel } from '../static/js/voice-view.js';
 
 const on = extra => ({ installed: true, enabled: true, wake: false, name: 'Alan', state: 'idle', error: null, ...extra });
 const pick = v => { const { cls, action } = micView(v); return `${cls} ${action}`; };
@@ -12,7 +12,7 @@ test('each state has its own look and click', () => {
   assert.equal(pick(on({ state: 'waiting' })), 'waiting listen');
   assert.equal(pick(on({ state: 'hearing' })), 'hearing cancel');
   assert.equal(pick(on({ state: 'thinking' })), 'thinking none');
-  assert.equal(pick(on({ state: 'speaking' })), 'speaking none');
+  assert.equal(pick(on({ state: 'speaking' })), 'speaking cancel');
   assert.equal(pick(on({ state: 'loading' })), 'loading settings');
 });
 
@@ -58,6 +58,9 @@ test('result of a try-out in plain words', () => {
   assert.equal(r('ask', ['Email-agent']), 'Perguntaria se é para iniciar Email-agent.');
   assert.equal(r('choose', ['A', 'B', 'C']), 'Perguntaria qual deles: A, B ou C.');
   assert.equal(r('unknown'), 'Não encontrei esse agente.');
+  assert.equal(testResult({ kind: 'command', agents: [], text: 'x', title: 'Listar agentes' }), 'Faria: Listar agentes.');
+  assert.equal(testResult({ kind: 'command', agents: ['A', 'B'], text: 'x', title: 'Parar um agente' }), 'Perguntaria qual deles: A ou B.');
+  assert.equal(testResult({ kind: 'maybe', agents: [], text: 'x', title: 'Listar agentes' }), 'Perguntaria se você quis dizer: Listar agentes.');
   assert.equal(r('unclear'), 'Não entendi o que fazer.');
   assert.equal(r('called'), 'Ouvi o nome e esperaria a ordem.');
 });
@@ -74,4 +77,43 @@ test('natural voices: what to show and offer', () => {
   assert.equal(bad.text, 'Sem internet');
   assert.match(bad.button, /Tentar de novo/);
   assert.equal(naturalView({ state: 'ready' }).button, null);
+});
+
+const catalog = {
+  commands: [{ id: 'time', group: 'Outros', title: 'Dizer as horas', examples: ['Que horas são?'], step: true },
+    { id: 'agents', group: 'Agentes', title: 'Listar agentes', examples: ['Listar agentes'], step: true },
+    { id: 'help', group: 'Outros', title: 'Ajuda', examples: ['Ajuda'], step: false }],
+  pages: { '#/voz': 'Voz' },
+};
+
+test('steps of a routine in plain words', () => {
+  const agents = [{ id: 'e', name: 'Email-agent' }];
+  const label = (what, arg = '') => stepLabel({ do: what, arg }, catalog, agents);
+  assert.equal(label('time'), 'Dizer as horas');
+  assert.equal(label('say', 'Vamos lá'), 'Falar “Vamos lá”');
+  assert.equal(label('goto', '#/voz'), 'Abrir a aba Voz');
+  assert.equal(label('start', 'e'), 'Iniciar Email-agent');
+  assert.equal(label('stop', 'gone'), 'Parar um agente que não existe mais');
+});
+
+test('when a routine runs by itself', () => {
+  assert.equal(whenLabel({ at: '', days: [] }), 'Só quando você falar');
+  assert.equal(whenLabel({ at: '08:00', days: [0, 1, 2, 3, 4, 5, 6] }), 'Todo dia às 08:00');
+  assert.equal(whenLabel({ at: '08:00', days: [0, 1, 2, 3, 4] }), 'De segunda a sexta às 08:00');
+  assert.equal(whenLabel({ at: '08:00', days: [5, 6] }), 'Sáb e dom às 08:00');
+  assert.equal(whenLabel({ at: '08:00', days: [0, 2, 4] }), 'Seg, qua e sex às 08:00');
+});
+
+test('phrases are typed with commas', () => {
+  assert.deepEqual(phrasesOf(' bom dia, acorda ,, '), ['bom dia', 'acorda']);
+});
+
+test('steps change places, never leaving the list', () => {
+  assert.deepEqual(move(['a', 'b', 'c'], 1, -1), ['b', 'a', 'c']);
+  assert.deepEqual(move(['a', 'b'], 0, -1), ['a', 'b']);
+  assert.deepEqual(move(['a', 'b'], 1, 1), ['a', 'b']);
+});
+
+test('commands by group, in the order they came', () => {
+  assert.deepEqual(groups(catalog.commands).map(([name, list]) => [name, list.length]), [['Outros', 2], ['Agentes', 1]]);
 });

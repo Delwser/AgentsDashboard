@@ -56,13 +56,19 @@ class FakeSpeaker:
     def __init__(self, log):
         self.log, self.fail, self.during = log, None, lambda: None
 
+    def hush(self):
+        self.log.append("hush")
+
+    def unhush(self):
+        self.log.append("unhush")
+
     def beep(self, volume):
         self.log.append("beep")
 
     def prepare(self, voice):
         self.prepared = voice
 
-    def say(self, text, voice, volume):
+    def say(self, text, voice, volume, then=""):
         self.during()
         if self.fail:
             raise vw.VoiceError(self.fail)
@@ -313,7 +319,7 @@ class FakeSynth:
 @pytest.fixture
 def speaker(monkeypatch):
     s, played = object.__new__(vw.Speaker), []
-    s._natural, s.played = None, played
+    s._natural, s.played, s._ahead = None, played, None
 
     async def windows(text, voice):
         return f"{voice}:{text}".encode()
@@ -355,6 +361,60 @@ def test_leaving_the_natural_voice_frees_its_memory(speaker):
     assert speaker._natural
     speaker.prepare("Daniel")
     assert speaker._natural is None
+
+
+# ── long answers, and making it stop ──
+
+def test_long_answers_are_said_one_sentence_at_a_time(rig):
+    rig.cmd("say", text="Bom dia! São 8 horas. Raptor v2.0 parou: erro 3.", listen=0)
+    assert [x for x in rig.mic.log if x.startswith("say")] == [
+        "say Bom dia! [Daniel 80]", "say São 8 horas. [Daniel 80]", "say Raptor v2.0 parou: erro 3. [Daniel 80]"]
+
+
+def test_cancel_stops_the_answer_and_the_question(rig):
+    def click():
+        rig.loop.order({"cmd": "cancel"})
+    rig.speaker.during = click
+    rig.cmd("say", text="Um. Dois. Três. Quer ouvir o resto?", listen=6)
+    rig.run(1)
+    assert sum(x.startswith("say") for x in rig.mic.log) == 1 and rig.mic.log[-1] == "unhush"
+    assert not rig.mic.is_open and rig.states()[-1] == "idle"
+    rig.speaker.during = lambda: None
+    rig.cmd("say", text="De novo.", listen=0)
+    assert rig.mic.log[-1] == "say De novo. [Daniel 80]"
+
+
+def test_closing_the_dashboard_stops_the_answer(rig):
+    rig.speaker.during = lambda: rig.loop.order(None)
+    rig.loop.order({"cmd": "say", "text": "Um. Dois.", "listen": 0})
+    assert rig.loop.step() and not rig.loop.step()
+    assert sum(x.startswith("say") for x in rig.mic.log) == 1
+
+
+def test_natural_voice_gets_the_numbers_in_words(speaker):
+    speaker.say("Você tem 59 e-mails", "Natural masculina", 80)
+    speaker.say("Você tem 59 e-mails", "Daniel", 80)
+    assert [p[0] for p in speaker.played] == ["M5:Você tem cinquenta e nove e-mails", "Daniel:Você tem 59 e-mails"]
+
+
+def test_sound_can_be_cut_short(monkeypatch):
+    """The real player, silent: a click must not wait for the end of the sentence."""
+    np = pytest.importorskip("numpy")
+    if sys.platform != "win32":
+        pytest.skip("Windows")
+    import io
+    import threading
+    import time
+    import wave
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes(np.zeros(16000 * 5, np.int16).tobytes())
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    start = time.monotonic()
+    vw.play(out.getvalue(), stop)
+    assert 0.2 < time.monotonic() - start < 1.5
 
 
 def test_choose_voice():

@@ -1,4 +1,4 @@
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
@@ -181,6 +181,11 @@ class VoiceSettings(BaseModel):
     mic: Optional[str] = None
     voice: Optional[str] = None
     volume: Optional[int] = None
+    alerts: Optional[Dict[str, Any]] = None
+
+
+class VoiceRoutines(BaseModel):
+    routines: List[Any]
 
 
 class VoiceAgentSettings(BaseModel):
