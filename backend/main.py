@@ -20,8 +20,10 @@ import commands as cmds
 import email_bridge as eb
 import email_ai
 import email_setup
+import finance_bridge as fb
 import gcal_sync
 import import_data
+import modules
 import office
 import paths
 import program
@@ -35,7 +37,7 @@ import voice_commands
 import voice_config
 from models import (AgentAction, AgentCreate, AgentUpdate, AppQuit, AppSettings, AppShow, BulkAction, CommandCreate,
                     CommandUpdate, EmailAccount, EmailConfig, EmailLimit, EmailProfile, EmailRescore,
-                    EmailRule, EmailSummary, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
+                    EmailRule, EmailSummary, FinanceAsset, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
                     TaskUpdate, TerminalCreate, TerminalUpdate, VoiceAgentSettings, VoiceListen,
                     VoiceRoutines, VoiceSettings)
 from version import VERSION
@@ -252,6 +254,16 @@ async def _email_not_configured(_r, _e):
     return JSONResponse({"detail": "Escolha qual agente é o agente de e-mail."}, status_code=409)
 
 
+@app.exception_handler(fb.NotConfigured)
+async def _finance_not_configured(_r, _e):
+    return JSONResponse({"detail": "Instale o módulo Finanças, na aba Módulos."}, status_code=409)
+
+
+@app.exception_handler(fb.Unavailable)
+async def _finance_unavailable(_r, e):
+    return JSONResponse({"detail": str(e)}, status_code=503)
+
+
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR / "static"), name="static")
 
 
@@ -367,8 +379,10 @@ def api_voice_set(body: VoiceSettings):
 @app.get("/api/voice/commands")
 def api_voice_commands():
     """What can be said, and what a routine can do."""
+    hidden = modules.hidden_pages()
     return {"commands": [{"id": c.id, "group": c.group, "title": c.title, "examples": c.examples, "step": c.step}
-                         for c in voice_commands.COMMANDS], "pages": voice_commands.PAGE_TITLES}
+                         for c in voice_commands.COMMANDS],
+            "pages": {route: title for route, title in voice_commands.PAGE_TITLES.items() if route not in hidden}}
 
 
 @app.put("/api/voice/routines")
@@ -542,6 +556,45 @@ async def api_email_rescore(body: EmailRescore):
 def api_email_summary(body: EmailSummary):
     eb.check_configured()  # errors must happen before the stream starts
     return StreamingResponse(eb.summary_stream(body.conta), media_type="text/plain; charset=utf-8")
+
+
+# ─── Modules ─────────────────────────────────────────────────────────────────
+
+@app.get("/api/modules")
+def api_modules():
+    return modules.look()
+
+
+@app.post("/api/modules/{module_id}", status_code=202)
+def api_module_install(module_id: str):
+    modules.install(module_id)
+
+
+@app.delete("/api/modules/{module_id}", status_code=204)
+def api_module_remove(module_id: str):
+    modules.remove(module_id)
+
+
+# ─── Finance (Finance-Agent) ─────────────────────────────────────────────────
+
+@app.get("/api/finance")
+def api_finance():
+    return fb.get_view()
+
+
+@app.post("/api/finance/assets", status_code=201)
+def api_finance_add(body: FinanceAsset):
+    return fb.add(body.codigo)
+
+
+@app.delete("/api/finance/assets/{code}")
+def api_finance_remove(code: str):
+    return fb.remove(code)
+
+
+@app.post("/api/finance/refresh")
+def api_finance_refresh():
+    return fb.refresh()
 
 
 # ─── Terminals ────────────────────────────────────────────────────────────────

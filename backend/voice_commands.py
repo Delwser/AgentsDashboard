@@ -54,9 +54,11 @@ COMMANDS = (
 BY_ID = {c.id: c for c in COMMANDS}
 
 PAGES = {"agentes": "#/", "escritorio": "#/escritorio", "emails": "#/emails", "tarefas": "#/tarefas",
-         "terminal": "#/terminal", "personalizar": "#/personalizar", "voz": "#/voz"}
+         "financas": "#/financas", "terminal": "#/terminal", "modulos": "#/modulos", "personalizar": "#/personalizar",
+         "voz": "#/voz"}
 PAGE_TITLES = {"#/": "Agentes", "#/escritorio": "Escritório", "#/emails": "E-mails", "#/tarefas": "Tarefas",
-               "#/terminal": "Terminal", "#/personalizar": "Personalizar", "#/voz": "Voz"}
+               "#/financas": "Finanças",
+               "#/terminal": "Terminal", "#/modulos": "Módulos", "#/personalizar": "Personalizar", "#/voz": "Voz"}
 
 
 @dataclass(frozen=True)

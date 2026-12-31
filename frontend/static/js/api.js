@@ -77,6 +77,19 @@ export const taskApi = {
   clearGcal: () => request('/gcal/clear', { method: 'POST' }),
 };
 
+export const modulesApi = {
+  list: () => request('/modules'),
+  install: id => request(`/modules/${id}`, { method: 'POST' }),
+  remove: id => request(`/modules/${id}`, { method: 'DELETE' }),
+};
+
+export const financeApi = {
+  view: () => request('/finance'),
+  add: codigo => request('/finance/assets', { method: 'POST', body: json({ codigo }) }),
+  remove: codigo => request(`/finance/assets/${encodeURIComponent(codigo)}`, { method: 'DELETE' }),
+  refresh: () => request('/finance/refresh', { method: 'POST' }),
+};
+
 export const emailApi = {
   config: () => request('/email/config'),
   setAgent: agent_id => request('/email/config', { method: 'PUT', body: json({ agent_id }) }),

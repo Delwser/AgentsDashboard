@@ -34,6 +34,19 @@ no seu PC. As próximas aproveitam o que já foi baixado.
    o botão **Atualizar** só aceita `AgentsDashboard-Setup-<versão>.exe`, dessa release, com o tamanho e o
    SHA-256 que o GitHub informa.
 
+Se o catálogo de `backend\modules.py` aponta para esta versão, anexe também o arquivo do módulo na mesma *release*
+(veja abaixo), antes de publicá-la.
+
+## Lançar um módulo
+
+1. Faça o commit na pasta do agente e suba `version` no catálogo, com `release` igual à versão do painel que vai levá-lo.
+2. Rode `venv\Scripts\python installer\modulo.py financas <pasta do agente>`. Copie o `size` e o `sha` que ele mostra
+   para o catálogo e rode de novo: precisa dizer que está igual.
+3. Anexe `dist\modulo-<id>-<versão>.zip` à *release* do painel. O painel só aceita esse arquivo.
+
+A página do módulo vem no painel; no arquivo vai só o agente. O que é da pessoa (`personal` no catálogo) nunca é
+trocado numa atualização nem apagado ao remover.
+
 ## Trocar uma biblioteca
 
 `installer\requisitos-programa.txt` tem a versão e a impressão digital exatas de tudo que vai junto, para

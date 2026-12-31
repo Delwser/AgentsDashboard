@@ -2,6 +2,7 @@
 // or <span data-icon="name"></span> in static HTML (filled by hydrateIcons).
 
 const PATHS = {
+  chart: '<path d="M4 4v16h16"/><path d="m7.5 14.5 4-4.5 3 2.5L20 6.5"/><path d="M16 6.5h4v4"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',

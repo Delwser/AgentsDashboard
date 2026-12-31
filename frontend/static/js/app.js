@@ -5,6 +5,9 @@ import { FilePicker } from './filepicker.js';
 import { LogViewer } from './logs.js';
 import { TerminalPage, openAgentTerminal } from './terminal.js';
 import { EmailPage } from './emails.js';
+import { FinancePage } from './finance.js';
+import { ModulesPage, modules } from './modules-page.js';
+import { mountTopbar } from './topbar.js';
 import { PersonalizePage } from './personalize.js';
 import { TasksPage } from './tasks.js';
 import { OfficePage } from './office.js';
@@ -31,6 +34,8 @@ const state = {
   libs: null,           // LibsBox of the open agent
   termPage: null,       // TerminalPage while the terminal view is open
   emailPage: null,      // EmailPage while the e-mails view is open
+  financePage: null,    // FinancePage while the Finanças view is open
+  modulesPage: null,    // ModulesPage while the Módulos view is open
   tasksPage: null,      // TasksPage while the Tarefas view is open
   officePage: null,     // OfficePage while the Escritório view is open
   voicePage: null,      // VoicePage while the Voz view is open
@@ -109,6 +114,8 @@ function applyAgents(list) {
   renderSidebar();
   updateMain();
   state.emailPage?.onAgents(state.agents);
+  state.financePage?.onAgents();
+  modules.onAgents(state.agents);
   state.officePage?.onAgents(state.agents);
   state.voicePage?.onAgents();
 }
@@ -172,6 +179,8 @@ function parseRoute() {
   const t = location.hash.match(/^#\/terminal(?:\/([\w-]+))?/);
   if (t) return { view: 'terminal', id: null, termId: t[1] || null };
   if (/^#\/emails\b/.test(location.hash)) return { view: 'emails', id: null };
+  if (/^#\/financas\b/.test(location.hash)) return { view: 'financas', id: null };
+  if (/^#\/modulos\b/.test(location.hash)) return { view: 'modulos', id: null };
   if (/^#\/escritorio\b/.test(location.hash)) return { view: 'escritorio', id: null };
   if (/^#\/voz\b/.test(location.hash)) return { view: 'voz', id: null };
   if (/^#\/personalizar\b/.test(location.hash)) return { view: 'personalizar', id: null };
@@ -202,6 +211,10 @@ function onRoute() {
   state.termPage = null;
   state.emailPage?.destroy();
   state.emailPage = null;
+  state.financePage?.destroy();
+  state.financePage = null;
+  state.modulesPage?.destroy();
+  state.modulesPage = null;
   state.tasksPage?.destroy();
   state.tasksPage = null;
   state.officePage?.destroy();
@@ -209,8 +222,9 @@ function onRoute() {
   state.voicePage?.destroy();
   state.voicePage = null;
   main().scrollTop = 0;
-  const nav = ['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio', 'voz'].includes(state.route.view) ? state.route.view : 'agents';
+  const nav = ['terminal', 'emails', 'financas', 'modulos', 'personalizar', 'tarefas', 'escritorio', 'voz'].includes(state.route.view) ? state.route.view : 'agents';
   document.querySelectorAll('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.nav === nav));
+  document.querySelector('.nav-link.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // narrow screens: the tabs scroll
   main().classList.toggle('main-flush', ['terminal', 'escritorio'].includes(state.route.view));
   renderSidebar();
   mountMain();
@@ -226,6 +240,16 @@ function mountMain() {
   if (view === 'emails') {
     main().dataset.mounted = 'emails';
     state.emailPage = new EmailPage(main(), { agents: () => state.agents });
+    return;
+  }
+  if (view === 'financas') {
+    main().dataset.mounted = 'financas';
+    state.financePage = new FinancePage(main(), { agents: () => state.agents });
+    return;
+  }
+  if (view === 'modulos') {
+    main().dataset.mounted = 'modulos';
+    state.modulesPage = new ModulesPage(main());
     return;
   }
   if (view === 'tarefas') {
@@ -276,7 +300,7 @@ function mountMain() {
 function updateMain() {
   const { view, id } = state.route;
   const mounted = main().dataset.mounted;
-  if (['terminal', 'emails', 'personalizar', 'tarefas', 'escritorio', 'voz'].includes(view)) return; // these pages update themselves (or need no live data)
+  if (['terminal', 'emails', 'financas', 'modulos', 'personalizar', 'tarefas', 'escritorio', 'voz'].includes(view)) return; // these pages update themselves (or need no live data)
   if (view === 'agent') {
     const agent = state.byId.get(id);
     if (mounted !== `agent:${id}` || !agent) return mountMain();
@@ -899,6 +923,7 @@ async function refreshTaskBadge() {
 restoreSidebar();
 hydrateIcons();
 bindEvents();
+mountTopbar($('.topbar'));
 startInstalls();
 onRoute();
 connect();

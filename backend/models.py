@@ -101,6 +101,10 @@ class EmailSummary(BaseModel):
     conta: str = Field(default="todas", min_length=1, max_length=40)
 
 
+class FinanceAsset(BaseModel):
+    codigo: str = Field(min_length=1, max_length=20)
+
+
 class CommandUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
     command: Optional[str] = Field(default=None, min_length=1, max_length=20000)

@@ -15,6 +15,7 @@ import agent_manager as am
 import commands
 import email_bridge as eb
 import gcal_sync
+import modules
 import office
 import paths
 import program
@@ -87,9 +88,9 @@ def _read(folder: str) -> Dict[str, bytes]:
 
 
 def _bundled(agents: Dict) -> Dict:
-    """The entry of the e-mail agent that came with the program, if it is still on the list."""
-    own = paths.DATA / "email-agent"
-    return {i: a for i, a in agents.items() if _same(Path(a.get("folder", "")), own)}
+    """The entries of the e-mail agent that came with the program and of the modules, if still on the list."""
+    own = [paths.DATA / "email-agent", *(modules.FOLDER / m for m in modules.CATALOG)]
+    return {i: a for i, a in agents.items() if any(_same(Path(a.get("folder", "")), f) for f in own)}
 
 
 def _has_current_data() -> bool:

@@ -51,6 +51,8 @@ do Windows, nunca em arquivo.
 | **Instalar a IA** | winget e Ollama |
 | **Baixar vozes naturais** | Hugging Face |
 | E-mails, se você cadastrar uma conta | Gmail |
+| **Instalar** um módulo | GitHub |
+| Finanças, se você instalar o módulo | B3 e Yahoo Finance. Só o código do ativo é enviado |
 | Google Agenda, se você conectar | Google |
 
 A voz, as notas e os resumos funcionam no próprio PC. O que os seus agentes acessam depende deles.
@@ -229,6 +231,27 @@ As senhas de app ficam no Cofre de Credenciais do Windows.
 
 ---
 
+## Módulos
+
+Aba **Módulos**: funções à parte, que só aparecem para quem instala. **Instalar** baixa o módulo do GitHub, confere o
+arquivo, cadastra o agente dele e mostra a aba nova. Quando uma versão do painel traz um módulo mais novo, aparece
+**Atualizar**. **Remover** tira o agente e a aba, mas guarda o que você cadastrou, para o caso de instalar de novo.
+
+### Finanças
+
+Acompanha os ativos da B3 que você escolher (ex.: `MXRF11`).
+
+- **Preço**, variação contra o fechamento anterior e variação de 30 dias com gráfico, do que mais subiu ao que mais
+  caiu. No topo, quantos subiram, caíram ou ficaram iguais.
+- **Adicionar ativo** e a lixeira mudam a lista. Ela fica no `ativos.json` da pasta do agente e pode ser editada à mão.
+- O agente busca a cada 5 minutos no horário do pregão. **Atualizar** busca na hora, mesmo com ele parado.
+- Sem internet, ficam os últimos valores com um aviso.
+- Quem já tem o Finance-Agent numa pasta própria pode cadastrá-lo à mão: vale como módulo instalado.
+
+Só mostra números: não recomenda comprar nem vender. Testes: `node --test frontend/tests/finance.test.mjs`.
+
+---
+
 ## Funcionalidades
 
 | Recurso | Descrição |
@@ -332,6 +355,11 @@ Cor do selo: 🔴 vermelho = agentes com erro · 🟢 verde = agentes rodando ·
 | POST | `/api/voice/listen` | Ouve uma frase (`{"test": true}` só mostra o que faria) |
 | POST | `/api/voice/cancel` | Para de ouvir |
 | POST | `/api/voice/sample` | Fala uma frase de exemplo |
+| GET | `/api/modules` | Módulos: `{id, name, version, state, step, percent, error, agent_id, own, update}` |
+| POST / DELETE | `/api/modules/{id}` | Instala ou atualiza / remove, guardando o que é da pessoa |
+| GET | `/api/finance` | Ativos, preços e variações; `agent_id` nulo se não há agente de finanças |
+| POST / DELETE | `/api/finance/assets`, `/api/finance/assets/{código}` | Põe (`codigo`) / tira um ativo da lista |
+| POST | `/api/finance/refresh` | Busca as cotações agora |
 | GET | `/api/shells` | Shells disponíveis nesta máquina |
 | GET | `/api/terminals` | Terminais abertos |
 | POST | `/api/terminals` | Abre: `shell`, `cwd`, `agent_id`, `command`, `run_agent` |
@@ -369,7 +397,8 @@ AgentsDashboard/
 ├── installer/            # Montagem do programa e cadastro do Email-Agent
 ├── docs/                 # Google Agenda e montagem do programa
 └── modules/
-    └── Email-Agent/      # Leitura do Gmail + notas e resumo com IA local
+    ├── Email-Agent/      # Leitura do Gmail + notas e resumo com IA local
+    └── Finance-Agent/    # Módulo Finanças: vai em um arquivo à parte da release
 ```
 
 ## Testes
