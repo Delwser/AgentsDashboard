@@ -339,8 +339,8 @@ button, input, textarea, select { font: inherit; color: inherit; }
   clip-path: var(--chamfer);
 }
 
-/* Blocos pequenos recortados (ícones, marca): arredondam quando o chanfro desliga. */
-.brand-mark, .stat-icon, .empty-icon, .confirm-icon, .log-jump { border-radius: calc(var(--frame-radius) * .8); }
+/* Blocos pequenos recortados (ícones): arredondam quando o chanfro desliga. */
+.stat-icon, .empty-icon, .confirm-icon, .log-jump { border-radius: calc(var(--frame-radius) * .8); }
 
 /* ── Status dots & pills ─────────────────────────────────────────────────── */
 .dot {
@@ -491,15 +491,7 @@ kbd {
   width: calc(var(--sidebar-w) - 64px); /* alinha a navegação com o fim da barra lateral */
   flex-shrink: 0;
 }
-.brand-mark {
-  --cut: 8px;
-  width: 32px; height: 32px;
-  display: grid !important;
-  place-items: center;
-  color: var(--on-accent);
-  background: linear-gradient(135deg, var(--accent), var(--hot));
-  clip-path: var(--chamfer);
-}
+.brand-mark { display: block; width: 32px; height: 32px; flex-shrink: 0; }
 
 .summary { display: flex; gap: 8px; flex: 1; }
 .chip {

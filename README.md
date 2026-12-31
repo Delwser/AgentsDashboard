@@ -30,8 +30,10 @@ quando o microfone está aberto.
 **E-mails.** Na aba **E-mails**, use **Adicionar conta** com uma senha de app do Gmail. Para ter notas e
 resumos, clique em **Instalar a IA** (Ollama e um modelo de cerca de 2 GB).
 
-**Atualizar.** Quando sai uma versão nova, aparece um aviso com o link. Instale por cima: o programa é
-trocado e os seus dados ficam.
+**Atualizar.** Quando sai uma versão nova, aparece um aviso com o botão **Atualizar**. Um clique basta: o
+programa baixa, confere, se instala e abre de novo sozinho, com os seus dados como estavam. O aviso diz antes
+quais agentes vão ser interrompidos. Em **Personalizar** ficam o botão **Verificar agora** e o interruptor da
+verificação automática. Se algo falhar, a versão atual continua e a tela diz o motivo.
 
 **Desinstalar.** Pelas Configurações do Windows. Ele pergunta se é para apagar também os seus dados; a
 resposta padrão é não.
@@ -43,7 +45,8 @@ do Windows, nunca em arquivo.
 
 | Quando | Para onde |
 |---|---|
-| Uma vez por dia, para saber se há versão nova (dá para desligar em **Personalizar**) | GitHub. Nenhum dado seu é enviado |
+| Uma vez por dia, para saber se há versão nova (dá para desligar em **Personalizar**), e em **Verificar agora** | GitHub. Nenhum dado seu é enviado |
+| **Atualizar** | GitHub (cerca de 520 MB) |
 | **Instalar bibliotecas** | PyPI, ou o que o `requirements.txt` mandar |
 | **Instalar a IA** | winget e Ollama |
 | **Baixar vozes naturais** | Hugging Face |
@@ -320,6 +323,8 @@ Cor do selo: 🔴 vermelho = agentes com erro · 🟢 verde = agentes rodando ·
 | GET | `/api/browse?path=` | Navegador de pastas |
 | GET | `/api/inspect?folder=` | Qual Python será usado para a pasta |
 | WS | `/ws` | Atualizações ao vivo |
+| POST | `/api/app/update/check` | Pergunta agora ao GitHub: `{state: new \| latest \| error, version, url, error}` |
+| GET / POST / DELETE | `/api/app/update` | Andamento da atualização `{state, step, percent, error}` / começa / "já vi o resultado" |
 | GET / PUT | `/api/voice` | Estado e configuração da voz: `enabled`, `wake`, `name`, `mic`, `voice`, `volume`, `alerts` |
 | PUT | `/api/voice/agents/{id}` | Apelido e confirmação: `nick`, `confirm` |
 | GET | `/api/voice/commands` | O que dá para falar e usar nas rotinas |

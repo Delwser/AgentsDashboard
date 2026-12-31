@@ -34,7 +34,8 @@ test('AI notice for each state', () => {
   assert.equal(s('missing').button, 'Instalar a IA');
   assert.match(s('missing').confirm, /Ollama/);
   assert.match(s('missing').confirm, /termos/);
-  assert.match(s('missing').confirm, /cerca de 2 GB/);
+  assert.match(s('missing').confirm, /Ollama, o programa gratuito que roda a IA \(cerca de 2 GB\)/);
+  assert.match(s('missing').confirm, /qwen2.5:3b \(cerca de 2 GB\)/);
   assert.match(s('no_model').confirm, /cerca de 2 GB/);
   assert.doesNotMatch(s('no_model', { model: 'llama3:70b' }).confirm, /GB/);
   assert.equal(s('stopped').confirm, undefined);

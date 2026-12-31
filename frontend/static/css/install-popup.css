@@ -1,0 +1,92 @@
+/* Janelinha das instalações, no canto inferior direito (install-popup.js). */
+#installs {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2900; /* abaixo dos avisos rápidos (#toasts) */
+  width: min(330px, calc(100vw - 24px));
+  filter: drop-shadow(0 8px 22px rgb(0 0 0 / .45));
+}
+[data-theme="claro"] #installs { filter: drop-shadow(0 6px 18px rgb(0 0 0 / .2)); }
+.in-card {
+  --cut: 10px;
+  --frame: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--frame-radius);
+  background: var(--frame);
+  clip-path: var(--chamfer);
+}
+.in-card::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  border-radius: max(0px, calc(var(--frame-radius) - 1px));
+  background: var(--surface-2);
+  clip-path: var(--chamfer);
+}
+#installs[data-phase="error"] .in-card { --frame: color-mix(in srgb, var(--err) 70%, var(--border-strong)); }
+#installs[data-phase="done"] .in-card { --frame: color-mix(in srgb, var(--ok) 55%, var(--border-strong)); }
+
+.in-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 14px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+.in-head:focus-visible { outline-offset: -4px; }
+.in-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.in-head [data-icon-slot] { color: var(--accent); }
+[data-phase="error"] .in-head [data-icon-slot] { color: var(--err); }
+[data-phase="done"] .in-head [data-icon-slot] { color: var(--ok); }
+.in-arrow { width: 8px; height: 8px; margin: 4px 3px 0; border: solid var(--text-2); border-width: 1.8px 0 0 1.8px; transform: rotate(45deg); }
+.in-head:hover .in-arrow { border-color: var(--text); }
+.in-head[aria-expanded="true"] .in-arrow { margin-top: -4px; transform: rotate(225deg); }
+
+.in-list { max-height: min(50vh, 360px); overflow-y: auto; }
+.in-row { display: grid; gap: 7px; padding: 10px 14px 12px; border-top: 1px solid var(--border); }
+.in-row > .btn { justify-self: start; }
+.in-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.in-line strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.in-percent, .in-foot time { font-variant-numeric: tabular-nums; }
+.in-percent { font-size: 13px; font-weight: 600; }
+.in-foot { align-items: baseline; font-size: 12px; color: var(--text-2); }
+.in-foot p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.in-error .in-foot p { color: var(--text); }
+.in-done .in-foot p { color: var(--ok); }
+
+.in-bar { position: relative; height: 6px; overflow: hidden; border-radius: 3px; background: var(--surface-3); }
+.in-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s; }
+/* Sem número medido: uma faixa que passa. */
+.in-moving i { width: 100%; opacity: .15; transition: none; }
+.in-moving::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform: translateX(-101%);
+  animation: in-pass 1.8s ease-in-out infinite alternate;
+}
+@keyframes in-pass { from { transform: translateX(-30%); } to { transform: translateX(216%); } }
+/* Windows sem animações: o painel desliga tudo, mas uma barra parada parece travada. Ela só clareia e escurece. */
+@media (prefers-reduced-motion: reduce) {
+  .in-moving::after { display: none; }
+  .in-moving i { animation: in-pulse 2.4s ease-in-out infinite alternate !important; }
+}
+@keyframes in-pulse { to { opacity: .7; } }
+
+.in-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Os outros avisos do canto sobem para não cobrir a janelinha. */
+#toasts { bottom: calc(20px + var(--installs-h, 0px)); }
+@media (max-width: 1180px) { #update-bar { bottom: calc(18px + var(--installs-h, 0px)); } }
+@media (max-width: 720px) { #installs { right: 12px; bottom: 12px; } }

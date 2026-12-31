@@ -25,8 +25,9 @@ DEFAULTS: Dict = {
     "window": None,                  # [x, y, width, height]
     "last_update_check": 0,
     "latest": None,                  # {"version", "url"} seen on GitHub
+    "updating": None,                # {"version"} the installer was called for, until the program opens again
 }
-_TYPES = {"window": list, "latest": dict, "last_update_check": (int, float)}
+_TYPES = {"window": list, "latest": dict, "updating": dict, "last_update_check": (int, float)}
 
 _lock = threading.RLock()
 _show: Optional[Callable[[str], None]] = None
@@ -130,6 +131,11 @@ def _uses_included_python(pid: int) -> bool:
         except psutil.Error:
             pass
     return False
+
+
+def stopped_by_update() -> List[str]:
+    """Names of the agents running now that an update has to stop."""
+    return [a["name"] for a in am.list_agents() if a["pid"] and _uses_included_python(a["pid"])]
 
 
 def request_quit(agents: str) -> None:

@@ -9,11 +9,12 @@ import hashlib
 import os
 import shutil
 import threading
+import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, NamedTuple, Optional
 
+import net
 import paths
 
 
@@ -41,6 +42,17 @@ FILES = [
 # An update replaces the program's own models/ folder, so there it goes with the person's data.
 FOLDER = (paths.DATA if paths.PROGRAM else paths.MODELS) / "voz-natural"
 SPARE = 200_000_000  # disk to leave free
+WAITS = (2, 5, 10, 20)  # seconds before each new attempt; moving forward starts the count again
+WHY = {
+    "certificate": "Este PC não reconheceu o certificado do site das vozes (huggingface.co). Confira a data e a hora do Windows. "
+                   "Em PC de empresa, o antivírus ou a rede pode estar no caminho.",
+    "blocked": "A rede ou o antivírus deste PC bloqueou o site das vozes (huggingface.co). Em PC de empresa, peça a liberação.",
+    "server": "O site das vozes (huggingface.co) não respondeu direito. Tente de novo daqui a pouco.",
+    "dns": "Este PC não encontrou o site das vozes (huggingface.co). Confira a internet; se ela funciona, a rede pode bloquear o site.",
+    "refused": "A conexão com o site das vozes (huggingface.co) foi derrubada. Um antivírus ou firewall pode estar bloqueando.",
+}
+STOPPED = "O download parou. Confira a internet e tente de novo: ele continua de onde parou. " \
+          "Se parar sempre no mesmo ponto, um antivírus ou firewall pode estar bloqueando."
 
 _lock = threading.Lock()
 _job: Optional["_Job"] = None
@@ -60,12 +72,12 @@ def ready() -> bool:
 def state() -> Dict:
     job = _job
     if job and job.running:
-        return {"state": "downloading", "percent": job.percent, "error": None}
+        return {"state": "downloading", "step": job.step, "percent": job.percent, "error": None}
     if ready():
-        return {"state": "ready", "percent": None, "error": None}
+        return {"state": "ready", "step": "", "percent": None, "error": None}
     if job and job.error:
-        return {"state": "error", "percent": None, "error": job.error}
-    return {"state": "missing", "percent": None, "error": None}
+        return {"state": "error", "step": "", "percent": None, "error": job.error}
+    return {"state": "missing", "step": "", "percent": None, "error": None}
 
 
 def install(changed: Callable[[], None] = lambda: None, done: Callable[[], None] = lambda: None) -> None:
@@ -82,7 +94,9 @@ class _Problem(Exception):
 
 class _Job:
     def __init__(self, changed: Callable, done: Callable):
-        self.running, self.percent, self.error, self._got = True, None, None, 0
+        self.running, self.step, self.percent, self.error = True, "Conectando", None, None
+        self._got = 0       # bytes in place, of all the files
+        self._moved = False  # something arrived since the last attempt
         self._changed, self._done = changed, done
         threading.Thread(target=self._work, daemon=True, name="voice-download").start()
 
@@ -90,13 +104,13 @@ class _Job:
         try:
             self._room()
             for name, size, sha in FILES:
-                self._file(name, size, sha)
+                self._insist(name, size, sha)
             self._done()
         except _Problem as e:
             self.error = str(e)
         except (urllib.error.URLError, OSError) as e:
-            print(f"[voz] download: {type(e).__name__}: {e}")
-            self.error = "O download parou. Confira a internet e tente de novo: ele continua de onde parou."
+            why = net.reason(e)
+            self.error = STOPPED if self._got and why in ("dns", "refused") else WHY.get(why, STOPPED)
         except Exception as e:  # noqa: BLE001 - shown on screen, with "Tentar de novo"
             self.error = f"O download parou ({type(e).__name__}: {e})."
         finally:
@@ -108,6 +122,28 @@ class _Job:
         missing = sum(size for name, size, _ in FILES if not (FOLDER / name).is_file())
         if missing and shutil.disk_usage(FOLDER).free < missing + SPARE:
             raise _Problem(f"Falta espaço no disco: são precisos {(missing + SPARE) // 1_000_000} MB livres.")
+
+    def _insist(self, name: str, size: int, sha: str) -> None:
+        before, waits = self._got, list(WAITS)
+        while True:
+            self._moved = False
+            try:
+                return self._file(name, size, sha)
+            except OSError as e:  # URLError is one too
+                why = net.reason(e)
+                print(f"[voz] download de {name}: {why}: {type(e).__name__}: {e}", flush=True)
+                if self._moved:
+                    waits = list(WAITS)
+                if why in ("certificate", "blocked") or not waits:
+                    raise
+                self._got = before
+                self._say(f"A conexão falhou. Tentando de novo ({len(WAITS) - len(waits) + 1} de {len(WAITS)})")
+                time.sleep(waits.pop(0))
+
+    def _say(self, step: str) -> None:
+        if step != self.step:
+            self.step = step
+            self._changed()
 
     def _count(self, size: int) -> None:
         self._got += size
@@ -126,15 +162,18 @@ class _Job:
         if have > size:
             have = 0
         if have < size:
-            headers = {"User-Agent": "AgentsDashboard", **({"Range": f"bytes={have}-"} if have else {})}
-            with urllib.request.urlopen(urllib.request.Request(SOURCE + name, headers=headers), timeout=30) as r:
+            with net.urlopen(SOURCE + name, {"Range": f"bytes={have}-"} if have else {}, timeout=30) as r:
                 if r.status != 206:
                     have = 0  # it cannot resume: this file starts again
+                if r.length is not None and have + r.length != size:
+                    raise _Problem(WHY["blocked"])  # a page of the network's filter, not the file
+                self._say("Baixando")
                 self._count(have)
                 with open(part, "ab" if have else "wb") as f:
                     while block := r.read(1 << 18):
                         f.write(block)
                         self._count(len(block))
+                        self._moved = True
             if part.stat().st_size < size:
                 raise OSError("a conexão caiu")
         else:

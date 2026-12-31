@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 static class Iniciador
 {
@@ -18,6 +19,15 @@ static class Iniciador
         string raiz = AppDomain.CurrentDomain.BaseDirectory;
         string python = Path.Combine(raiz, "python", "pythonw.exe");
         string programa = Path.Combine(raiz, "desktop", "programa.py");
+        string anterior = Path.Combine(raiz, "anterior");
+        if (Directory.Exists(anterior) && !DoInstalador(args))
+        {
+            Mutex instalador;  // SetupMutex of installer/programa.iss
+            if (Mutex.TryOpenExisting("AgentsDashboardSetup", out instalador))
+                return Falhou(args, "O Agents Dashboard está sendo atualizado e abre sozinho daqui a pouco.");
+            try { Devolver(anterior, raiz); }
+            catch (Exception e) { return Falhou(args, "Uma atualização parou no meio, e não deu para voltar à versão anterior.\n\n" + e.Message + "\n\nReinicie o computador e abra de novo."); }
+        }
         foreach (string arquivo in new[] { python, programa })
             if (!File.Exists(arquivo))
                 return Falhou(args, "Falta um arquivo do programa:\n" + arquivo + "\n\nInstale o Agents Dashboard de novo.");
@@ -42,6 +52,21 @@ static class Iniciador
         {
             return Falhou(args, "O Agents Dashboard não abriu.\n\n" + e.Message);
         }
+    }
+
+    // An update puts the old version aside in anterior/ and removes it at the end. Finding it here means the
+    // update was cut in the middle (no power, for example): the old version goes back to its place.
+    static void Devolver(string anterior, string raiz)
+    {
+        foreach (string guardado in Directory.GetFileSystemEntries(anterior))
+        {
+            string lugar = Path.Combine(raiz, Path.GetFileName(guardado));
+            if (string.Equals(Path.GetFileName(guardado), "AgentsDashboard.exe", StringComparison.OrdinalIgnoreCase)) continue;  // this one, running
+            if (Directory.Exists(lugar)) Directory.Delete(lugar, true);
+            if (File.Exists(lugar)) File.Delete(lugar);
+            Directory.Move(guardado, lugar);
+        }
+        Directory.Delete(anterior, true);
     }
 
     // The installer waits for these two and does the talking itself: a box here would leave it stuck.

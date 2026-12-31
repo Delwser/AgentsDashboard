@@ -30,7 +30,9 @@ no seu PC. As próximas aproveitam o que já foi baixado.
    `node --test frontend/tests/*.test.mjs`) e o `construir.bat`.
 3. Instale por cima da versão anterior e confira se os dados continuam lá.
 4. No GitHub, crie uma *release* com a etiqueta `v<versão>` (ex.: `v2.1.0`) e anexe o `Setup.exe`. É por
-   essa etiqueta que os programas instalados ficam sabendo da versão nova.
+   essa etiqueta que os programas instalados ficam sabendo da versão nova. Não mude o nome do `Setup.exe`:
+   o botão **Atualizar** só aceita `AgentsDashboard-Setup-<versão>.exe`, dessa release, com o tamanho e o
+   SHA-256 que o GitHub informa.
 
 ## Trocar uma biblioteca
 
@@ -60,6 +62,28 @@ O programa fica em `%LOCALAPPDATA%\Programs\AgentsDashboard` e não escreve nada
 Opções do `AgentsDashboard.exe`: `--relogio` abre só perto do relógio; `--sair` fecha o programa e os
 agentes que usam o Python incluído; `--apagar-dados` apaga os dados e tira do Cofre do Windows as senhas
 das contas do programa. O instalador usa as três.
+
+### Atualização
+
+| Parte | Papel |
+|---|---|
+| `backend\updates.py` | Pergunta ao GitHub qual é a última versão, uma vez por dia ou em **Verificar agora** |
+| `backend\update_install.py` | Baixa para `atualizacao\`, na pasta de dados, confere e chama o instalador |
+| `installer\programa.iss` | Com `/ATUALIZAR=<pasta>`, abre o programa de novo no fim e deixa ali o motivo se não deu certo |
+
+O instalador põe a versão antiga em `anterior\`, na pasta do programa, e só a apaga no fim. Se a instalação
+falhar, ela volta para o lugar. Se o computador desligar no meio, quem devolve é o `AgentsDashboard.exe`, na
+próxima vez que for aberto. Uma pasta nova na raiz do programa precisa entrar na lista `PARTES` do
+`programa.iss`; um teste confere.
+
+`GET /api/app/update` responde `{state, step, percent, error}`. `state` é `idle`, `downloading`, `installing`,
+`done` (acabou de abrir já atualizado) ou `error`.
+
+Para provar a atualização, escreva o endereço de um servidor deste PC (`http://127.0.0.1:<porta>/`) no arquivo
+`PROVA` da instalação de prova. Ele responde `latest`, no formato da API do GitHub, e o arquivo em
+`releases/download/v<versão>/`. O programa de verdade não tem esse arquivo e só fala com o GitHub.
+
+### Instalação de prova
 
 Para provar o instalador sem fechar o programa de verdade, compile o `installer\programa.iss` com
 `/DTeste`: sai com outro nome, na porta 51666 e com os dados em `%LOCALAPPDATA%\AgentsDashboardProva`.

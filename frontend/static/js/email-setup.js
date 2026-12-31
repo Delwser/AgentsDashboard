@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { confirmDialog } from './dialogs.js';
 import { esc } from './util.js';
+import { installs } from './install-popup.js';
 
 const COLORS = ['#7c9dff', '#3dd68c', '#f2b84b', '#ff6b6b', '#c792ea', '#5ccfe6'];
 export const nextColor = count => COLORS[count % COLORS.length];
@@ -101,6 +102,7 @@ export class AccountsBox {
 
 // ── Local AI ──────────────────────────────────────────────────────────────────
 const SIZE = { 'qwen2.5:3b': ' (cerca de 2 GB)' };
+const OLLAMA_SIZE = '(cerca de 2 GB)'; // its installer for Windows: 2.1 GB in version 0.40
 
 /** What the notice says; null when there is nothing to say. */
 export function aiNotice(s) {
@@ -109,7 +111,7 @@ export function aiNotice(s) {
     case 'missing': return {
       text: 'As notas e o resumo usam uma IA que roda só neste computador, e ela ainda não está instalada. Sem ela, os e-mails aparecem sem nota.',
       button: 'Instalar a IA',
-      confirm: `Isto baixa da internet e instala o Ollama, o programa gratuito que roda a IA, e depois o modelo ${s.model}${size}. Ao continuar, você aceita os termos do Ollama. Pode demorar, e dá para seguir usando o painel.`,
+      confirm: `Isto baixa da internet e instala o Ollama, o programa gratuito que roda a IA ${OLLAMA_SIZE}, e depois o modelo ${s.model}${size}. Ao continuar, você aceita os termos do Ollama. Pode demorar, e dá para seguir usando o painel.`,
     };
     case 'no_model': return {
       text: `Falta baixar o modelo da IA (${s.model}). Sem ele, os e-mails aparecem sem nota.`,
@@ -127,24 +129,12 @@ export function aiNotice(s) {
 export class AiBox {
   constructor({ onReady }) {
     this.onReady = onReady;
-    this.alive = true;
     this.el = document.createElement('div');
     this.el.className = 'em-ai';
     this.el.addEventListener('click', e => { if (e.target.closest('[data-ai]')) this.install(); });
-    this.poll();
-  }
-
-  destroy() {
-    this.alive = false;
-    clearTimeout(this.timer);
-  }
-
-  async poll() {
-    try {
-      const s = await emailApi.ai();
-      if (this.alive) this.show(s);
-    } catch { /* no e-mail agent chosen yet, or the dashboard is restarting */ }
-    if (this.alive && this.state?.state === 'installing') this.timer = setTimeout(() => this.poll(), 1000);
+    // The popup asks for the state, here and on every other page.
+    this.destroy = installs.watch('ai', s => this.show(s));
+    installs.check('ai');
   }
 
   show(s) {
@@ -155,10 +145,7 @@ export class AiBox {
       ${icon(n.error ? 'alert' : 'sparkles', 16)}<p>${esc(n.text)}</p>
       ${n.percent != null ? `<progress max="100" value="${Number(n.percent)}"></progress>` : ''}
       ${n.button ? `<button type="button" class="btn btn-primary btn-sm" data-ai>${esc(n.button)}</button>` : ''}</div>` : '';
-    if (before === 'installing' && s.state === 'ready') {
-      toast('A IA está pronta', 'success');
-      this.onReady();
-    }
+    if (before === 'installing' && s.state === 'ready') this.onReady();
   }
 
   async install() {
@@ -169,7 +156,6 @@ export class AiBox {
     } catch (e) {
       toast(e.message, 'error');
     }
-    clearTimeout(this.timer);
-    this.poll();
+    installs.check('ai');
   }
 }

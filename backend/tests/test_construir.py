@@ -334,6 +334,55 @@ def test_launcher_without_its_files_says_so(installed):
         assert subprocess.run([str(installed), option], timeout=20).returncode == 2
 
 
+def half_updated(root):
+    """What a power cut in the middle of an update leaves: the old version in anterior/, half of the new one."""
+    old = root / "anterior"
+    old.mkdir()
+    for name in ("python", "desktop"):
+        os.rename(root / name, old / name)
+    (old / "AgentsDashboard.exe").write_bytes(b"MZ antigo")
+    (old / "desktop" / "programa.py").write_text("antigo")
+    (root / "desktop").mkdir()
+    (root / "desktop" / "programa.py").write_text("novo")
+    return old
+
+
+def test_launcher_brings_back_the_version_an_interrupted_update_put_aside(installed):
+    root = installed.parent
+    old = half_updated(root)
+    assert subprocess.run([str(installed), "--sem-janela"], timeout=20).returncode == 0
+    assert (root / "desktop" / "programa.py").read_text() == "antigo" and (root / "python" / "pythonw.exe").is_file()
+    assert not old.exists() and installed.is_file()
+
+
+def test_launcher_leaves_an_update_in_progress_alone(installed):
+    import ctypes
+    old = half_updated(installed.parent)
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    held = ctypes.c_void_p(kernel32.CreateMutexW(None, False, "AgentsDashboardSetup"))  # SetupMutex of programa.iss
+    try:
+        assert subprocess.run([str(installed), "--sem-janela"], timeout=20).returncode == 2
+        assert (old / "python").is_dir() and (installed.parent / "desktop" / "programa.py").read_text() == "novo"
+    finally:
+        kernel32.CloseHandle(held)
+
+
+def test_launcher_and_installer_agree_on_the_names():
+    iss = (ROOT / "installer" / "programa.iss").read_text("utf-8-sig")
+    launcher = (ROOT / "desktop" / "iniciador.cs").read_text("utf-8")
+    assert "SetupMutex=AgentsDashboardSetup" in iss and '"AgentsDashboardSetup"' in launcher
+    assert "\\anterior" in iss and '"anterior"' in launcher
+
+
+def test_installer_puts_aside_everything_that_is_replaced(tmp_path, panel, mail):
+    """A folder of the program missing from the list would mix the old version with the new one."""
+    iss = (ROOT / "installer" / "programa.iss").read_text("utf-8-sig")
+    listed = set(re.search(r"PARTES = '([^']+)'", iss).group(1).split("|"))
+    top = {p.name for p in k.montar(tmp_path / "saida", panel, mail).iterdir()}
+    assert top | {"licencas", "PROVA"} == listed
+
+
 def test_launcher_has_the_version(installed):
     out = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Item -LiteralPath $env:ALVO).VersionInfo | % { $_.ProductName + '|' + $_.FileVersion }"],
                          env={**os.environ, "ALVO": str(installed)}, capture_output=True, text=True, timeout=30).stdout

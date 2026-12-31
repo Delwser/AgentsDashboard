@@ -50,6 +50,13 @@ test('a dashboard without the voice routes hides the button', () => {
   assert.equal(micView(undefined), null);
 });
 
+test('voices being downloaded tell when they are trying again', () => {
+  assert.equal(naturalView({ state: 'downloading', step: 'Baixando', percent: 7 }).text, 'Baixando as vozes: 7%');
+  assert.equal(naturalView({ state: 'downloading', step: 'A conexão falhou. Tentando de novo (1 de 4)', percent: 7 }).text,
+    'A conexão falhou. Tentando de novo (1 de 4): 7%');
+  assert.equal(naturalView({ state: 'downloading', step: 'Conectando', percent: null }).text, 'Começando o download…');
+});
+
 test('result of a try-out in plain words', () => {
   const r = (kind, agents = [], text = 'x') => testResult({ kind, agents, text });
   assert.equal(testResult(null), '');

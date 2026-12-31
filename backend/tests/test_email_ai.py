@@ -16,6 +16,7 @@ from conftest import wait_for
 c = TestClient(main.app, base_url="http://localhost")
 MODEL = "qwen2.5:3b"
 REAL_MODELS = ai._models
+REAL_METER = ai._meter
 
 
 class FakeOllama:
@@ -79,6 +80,7 @@ def pc(ollama, monkeypatch, tmp_path):
     monkeypatch.setattr(ai, "_settings", lambda: conf)
     monkeypatch.setattr(ai, "find_ollama", lambda: None)
     monkeypatch.setattr(ai, "find_winget", lambda: None)
+    monkeypatch.setattr(ai, "_meter", lambda pid: None)
     monkeypatch.setattr(ai, "WAIT_AFTER_INSTALL", 0.3)
     monkeypatch.setattr(ai, "WAIT_AFTER_START", 5)
     # Windows takes 2 s to refuse a connection: only test_nobody_answering waits for that.
@@ -210,3 +212,106 @@ def test_serve_opens_no_window(monkeypatch):
     ai._serve("C:/x/ollama.exe")
     (cmd, kw), = calls
     assert cmd == ["C:/x/ollama.exe", "serve"] and kw["creationflags"] & subprocess.CREATE_NO_WINDOW
+
+
+# ── What the screen says while it installs ──
+
+def script(path, text):
+    path.write_text(text, "utf-8")
+    return [sys.executable, "-u", str(path)]
+
+
+@pytest.fixture
+def installing(ollama, pc, monkeypatch, tmp_path):
+    """winget and the Windows download counter, moving only when the test creates the files a, b, installed."""
+    down(pc)
+    exe = tmp_path / "ollama.exe"
+    wait = textwrap.dedent(f"""
+        import pathlib, time
+        def wait(name):
+            while not (pathlib.Path({str(tmp_path)!r}) / name).exists(): time.sleep(.02)
+    """)
+    monkeypatch.setattr(ai, "find_ollama", lambda: str(exe) if exe.exists() else None)
+    monkeypatch.setattr(ai, "_serve", lambda _exe: pc.update(ollama_url=f"http://127.0.0.1:{ollama.port}"))
+    winget = script(tmp_path / "winget.py", f"{wait}\nwait('installed'); pathlib.Path({str(exe)!r}).touch()")
+    monkeypatch.setattr(ai, "find_winget", lambda: winget)
+
+    def begin(meter=None):
+        if meter is not None:
+            cmd = script(tmp_path / "meter.py", wait + meter)
+            monkeypatch.setattr(ai, "_meter", lambda pid: cmd)
+        ai.install()
+        return lambda name: (tmp_path / name).touch()
+    yield begin
+    for name in ("a", "b", "installed"):
+        (tmp_path / name).touch()
+
+
+def showing(step, percent):
+    return wait_for(lambda: (ai.state()["step"], ai.state()["percent"]) == (step, percent), 15)
+
+
+def test_the_part_of_ollama_already_downloaded_is_shown(installing, ollama):
+    ollama.gate.clear()
+    go = installing("""
+print("50 200 Downloading"); wait("a"); print("150 200 Downloading"); wait("b"); print("200 200 Complete"); wait("installed")
+""")
+    assert showing("Baixando o Ollama", 25)
+    assert (ai.state()["stage"], ai.state()["stages"]) == (1, 2)
+    go("a")
+    assert showing("Baixando o Ollama", 75)
+    go("b")
+    assert showing("Instalando o Ollama", None)  # nothing measures this part
+    go("installed")
+    assert showing("Baixando o modelo", 25)
+    assert (ai.state()["stage"], ai.state()["stages"]) == (2, 2)
+    ollama.gate.set()
+    assert finish()["state"] == "ready"
+
+
+@pytest.mark.parametrize("meter", [None, "pass", "print('0 0 Downloading'); print('oi'); print('200 200 Caching')",
+                                   "raise SystemExit(1)"])
+def test_without_a_real_number_there_is_no_percentage(installing, meter):
+    go = installing(meter)
+    assert showing("Baixando e instalando o Ollama", None)
+    assert not wait_for(lambda: ai.state()["percent"] is not None, 0.6)
+    go("installed")
+    assert finish()["state"] == "ready"
+
+
+def test_time_passed_is_told(installing, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(ai, "_clock", lambda: now[0])
+    installing()
+    now[0] += 75
+    assert ai.state()["elapsed"] == 75
+
+
+def test_only_the_model_missing_has_no_stages(ollama):
+    ollama.gate.clear()
+    ai.install()
+    assert showing("Baixando o modelo", 25)
+    assert ai.state()["stage"] is None
+    ollama.gate.set()
+
+
+def test_model_being_checked_does_not_stay_at_100(ollama):
+    ollama.lines = [ollama.lines[2], {"status": "verifying sha256 digest"}, {"status": "success"}]
+    ollama.gate.clear()
+    ai.install()
+    assert showing("Conferindo o modelo", None)
+    ollama.gate.set()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows")
+def test_the_real_counter_ends_with_winget():
+    winget = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    meter = subprocess.Popen(REAL_METER(winget.pid), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             creationflags=ai.NO_WINDOW)
+    try:
+        assert not wait_for(lambda: meter.poll() is not None, 2)
+        winget.communicate(b"\n")
+        assert meter.wait(30) == 0
+    finally:
+        winget.kill()
+        meter.kill()

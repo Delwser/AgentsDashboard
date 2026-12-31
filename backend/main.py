@@ -28,6 +28,7 @@ import program
 import reminders
 import tasks as tk
 import terminal as term
+import update_install
 import updates
 import voice
 import voice_commands
@@ -140,6 +141,7 @@ async def lifespan(_app: FastAPI):
     voice_task = asyncio.create_task(voice_ticker())
     closing = threading.Event()
     if paths.PROGRAM:
+        await asyncio.to_thread(update_install.resume)
         threading.Thread(target=updates.check_forever, args=(closing.wait,), daemon=True).start()
     yield
     closing.set()
@@ -762,6 +764,35 @@ def api_app_quit(body: AppQuit):
 def api_app_settings(body: AppSettings):
     _program_only()
     return program.update_settings(**body.model_dump(exclude_none=True))
+
+
+@app.post("/api/app/update/check")
+def api_app_update_check():
+    return updates.check_now()
+
+
+@app.get("/api/app/update")
+def api_app_update_state():
+    return update_install.state()
+
+
+@app.get("/api/app/update/agents")
+def api_app_update_agents():
+    _program_only()
+    return program.stopped_by_update()
+
+
+@app.post("/api/app/update")
+def api_app_update():
+    _program_only()
+    update_install.start()
+    return update_install.state()
+
+
+@app.delete("/api/app/update", status_code=204)
+def api_app_update_seen():
+    _program_only()
+    update_install.seen()
 
 
 @app.post("/api/app/import/look")

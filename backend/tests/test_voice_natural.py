@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import io
 import json
+import ssl
 import threading
 import wave
 
@@ -19,23 +20,25 @@ BODIES = {"onnx/a.onnx": b"a" * 300_000, "voz.json": b"{}"}
 
 
 class Server:
-    """Serves BODIES; `cut` = drop the connection after that many bytes of the big file, once."""
+    """Serves BODIES; `cuts` = drop the connection after that many bytes of the big file, once for each."""
     def __init__(self):
-        self.asked, self.cut, self.bodies, self.ranges = [], None, dict(BODIES), True
+        self.asked, self.cuts, self.bodies, self.ranges, self.status = [], [], dict(BODIES), True, None
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 name, rng = self.path.lstrip("/"), self.headers.get("Range")
                 outer.asked.append((name, rng))
+                if outer.status:
+                    return self.send_error(outer.status)
                 body = outer.bodies[name]
                 start = int(rng.split("=")[1].rstrip("-")) if rng and outer.ranges else 0
                 self.send_response(206 if start else 200)
                 self.send_header("Content-Length", str(len(body) - start))
                 self.end_headers()
                 body = body[start:]
-                if outer.cut and name.endswith("a.onnx"):
-                    body, outer.cut = body[:outer.cut], None
+                if outer.cuts and name.endswith("a.onnx"):
+                    body = body[:outer.cuts.pop(0)]
                 self.wfile.write(body)
 
             def log_message(self, *a):
@@ -52,6 +55,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(vn, "FOLDER", tmp_path / "voz-natural")
     monkeypatch.setattr(vn, "FILES", [(n, len(b), hashlib.sha256(b).hexdigest()) for n, b in BODIES.items()])
     monkeypatch.setattr(vn, "_job", None)
+    monkeypatch.setattr(vn, "WAITS", (0, 0))
     yield s
     s.http.shutdown()
 
@@ -61,7 +65,7 @@ def finished():
 
 
 def test_download_puts_everything_in_place_and_tells(server):
-    assert vn.state() == {"state": "missing", "percent": None, "error": None} and not vn.ready()
+    assert vn.state() == {"state": "missing", "step": "", "percent": None, "error": None} and not vn.ready()
     seen, done = [], []
     vn.install(changed=lambda: seen.append(vn.state()["percent"]), done=lambda: done.append(vn.ready()))
     assert finished() and vn.state()["state"] == "ready" and done == [True]
@@ -69,23 +73,64 @@ def test_download_puts_everything_in_place_and_tells(server):
     assert 100 in seen and seen.count(100) <= 2  # one message per percent, not per block
 
 
-def test_download_goes_on_from_where_it_stopped(server):
-    server.cut = 200_000
+def test_dropped_connection_goes_on_by_itself(server):
+    server.cuts = [200_000, 50_000, 10_000, 10_000]  # more than the attempts, but it moves forward every time
+    seen = []
+    vn.install(changed=lambda: seen.append(vn.state()["step"]))
+    assert finished() and vn.ready()
+    assert server.asked[1] == ("onnx/a.onnx", "bytes=200000-") and server.asked[2] == ("onnx/a.onnx", "bytes=250000-")
+    assert any("Tentando de novo" in s for s in seen)
+
+
+def test_connection_that_never_moves_forward_gives_up_and_says_so(server):
+    server.cuts = [200_000, 0, 0, 0]
     vn.install()
     assert finished()
     st = vn.state()
     assert st["state"] == "error" and "de onde parou" in st["error"] and not vn.ready()
     vn.install()
     assert finished() and vn.ready()
-    assert server.asked[1] == ("onnx/a.onnx", "bytes=200000-")
 
 
 def test_server_that_cannot_resume_starts_the_file_again(server):
-    server.cut, server.ranges = 200_000, False
-    vn.install()
-    assert finished()
+    server.cuts, server.ranges = [200_000], False
     vn.install()
     assert finished() and vn.ready()
+
+
+@pytest.mark.parametrize("status,said,times", [(403, "bloqueou", 1), (503, "não respondeu", 3)])
+def test_site_that_refuses(server, status, said, times):
+    server.status = status
+    vn.install()
+    assert finished()
+    assert said in vn.state()["error"] and len(server.asked) == times
+
+
+def test_reason_is_told_even_with_part_already_downloaded(server, monkeypatch):
+    monkeypatch.setattr(vn, "FILES", vn.FILES[::-1])
+    real = vn.net.urlopen
+    monkeypatch.setattr(vn.net, "urlopen", lambda url, *a, **k: real(url, *a, **k) if url.endswith("json") else real(server.url + "nada"))
+    server.bodies["nada"] = b""
+    vn.install()
+    assert finished()
+    assert "bloqueou" in vn.state()["error"]
+
+
+def test_page_of_a_filter_instead_of_the_file(server):
+    """Some networks answer every address with a page saying it is blocked."""
+    server.bodies["onnx/a.onnx"] = b"<html>bloqueado</html>"
+    vn.install()
+    assert finished()
+    assert "bloqueou" in vn.state()["error"] and not [f for f in vn.FOLDER.rglob("*") if f.is_file()]
+
+
+def test_certificate_problem_is_explained(server, monkeypatch):
+    def fail(*_a, **_k):
+        raise vn.urllib.error.URLError(ssl.SSLCertVerificationError("x"))
+    monkeypatch.setattr(vn.net, "urlopen", fail)
+    vn.install()
+    assert finished()
+    assert "certificado" in vn.state()["error"] and "antivírus" in vn.state()["error"]
 
 
 def test_changed_file_is_refused_and_not_kept(server):

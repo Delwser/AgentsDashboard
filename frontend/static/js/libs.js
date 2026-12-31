@@ -4,6 +4,8 @@ import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { confirmDialog } from './dialogs.js';
 import { esc } from './util.js';
+import { installs } from './install-popup.js';
+import { followLibs, libsId } from './install-sources.js';
 
 const VIEWS = {
   needed: {
@@ -31,11 +33,16 @@ export class LibsBox {
     Object.assign(this, { root, folder, onDone, offset: 0, state: null, alive: true });
     root.innerHTML = '';
     root.onclick = e => { if (e.target.closest('[data-libs]')) this.install(); };
+    // "Tentar de novo" in the popup starts it again from outside this box.
+    this.unwatch = installs.watch(libsId(folder), s => {
+      if (s.state === 'installing' && this.state === 'error') this.restart();
+    });
     this.poll();
   }
 
   destroy() {
     this.alive = false;
+    this.unwatch();
     clearTimeout(this.timer);
     this.root.onclick = null;
     this.root.innerHTML = '';
@@ -61,10 +68,8 @@ export class LibsBox {
       out.hidden = false;
       if (atEnd) out.scrollTop = out.scrollHeight;
     }
-    if (before === 'running' && state === 'none') {
-      toast('Bibliotecas instaladas', 'success');
-      this.onDone();
-    }
+    if (state === 'running' && before !== 'running') followLibs(this.folder);
+    if (before === 'running' && state === 'none') this.onDone();
   }
 
   draw(state) {
@@ -80,6 +85,15 @@ export class LibsBox {
       <pre class="libs-output" tabindex="0" aria-label="Saída da instalação" ${kept ? '' : 'hidden'}>${esc(kept)}</pre>`;
   }
 
+  /** Reads from the start the output of a new installation. */
+  restart() {
+    this.root.querySelector('.libs-output')?.replaceChildren();
+    this.offset = 0;
+    this.state = null;
+    clearTimeout(this.timer);
+    this.poll();
+  }
+
   async install() {
     const rebuild = !!libsView(this.state)?.confirm;
     if (rebuild && !await confirmDialog({
@@ -87,14 +101,11 @@ export class LibsBox {
       text: 'A pasta .venv deste agente será apagada e criada de novo. O resto da pasta não muda.',
       ok: 'Refazer',
     })) return;
-    this.root.querySelector('.libs-output')?.replaceChildren();
-    this.offset = 0;
     try {
       await api.installLibs(this.folder, rebuild);
     } catch (e) {
       toast(e.message, 'error');
     }
-    clearTimeout(this.timer);
-    this.poll();
+    this.restart();
   }
 }

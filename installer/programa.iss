@@ -47,6 +47,8 @@ WizardStyle=modern
 ShowLanguageDialog=no
 ; quem fecha o programa é o PrepareToInstall, que também cuida dos agentes
 CloseApplications=no
+; o iniciador olha este nome para não mexer numa atualização que está acontecendo
+SetupMutex=AgentsDashboardSetup
 
 [Languages]
 Name: "pt"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
@@ -55,23 +57,13 @@ Name: "pt"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "atalho"; Description: "Criar um ícone na área de trabalho"
 Name: "iniciar"; Description: "Iniciar com o Windows (fica só perto do relógio)"; Flags: unchecked
 
-[InstallDelete]
-; numa atualização, nada da versão antiga fica misturado com a nova
-Type: filesandordirs; Name: "{app}\python"
-Type: filesandordirs; Name: "{app}\backend"
-Type: filesandordirs; Name: "{app}\frontend"
-Type: filesandordirs; Name: "{app}\desktop"
-Type: filesandordirs; Name: "{app}\email-agent"
-Type: filesandordirs; Name: "{app}\models"
-Type: filesandordirs; Name: "{app}\licencas"
-
 [Files]
 Source: "{#Pasta}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#WebView2}"; DestDir: "{tmp}"; DestName: "webview2.exe"; Flags: deleteafterinstall; Check: FaltaWebView2
 
 [Icons]
 Name: "{autoprograms}\{#Nome}"; Filename: "{app}\{#Exe}"; AppUserModelID: "{#Id}"
-Name: "{autodesktop}\{#Nome}"; Filename: "{app}\{#Exe}"; AppUserModelID: "{#Id}"; Tasks: atalho
+Name: "{autodesktop}\{#Nome}"; Filename: "{app}\{#Exe}"; AppUserModelID: "{#Id}"; Tasks: atalho; Check: QuerAtalho
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\{#Protocolo}"; ValueType: string; ValueData: "URL:{#Nome}"; Flags: uninsdeletekey
@@ -88,6 +80,8 @@ Filename: "{app}\{#Exe}"; Parameters: "{#Porta}"; Description: "Abrir o {#Nome}"
 [UninstallDelete]
 ; as vozes naturais ocupam 400 MB e podem ser baixadas de novo: não são dados da pessoa
 Type: filesandordirs; Name: "{localappdata}\{#Id}\voz-natural"
+Type: filesandordirs; Name: "{app}\anterior"
+Type: filesandordirs; Name: "{app}\lixo"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\backend"
 Type: filesandordirs; Name: "{app}\desktop"
@@ -98,6 +92,79 @@ Type: files; Name: "{app}\PROVA"
 [Code]
 const
   WV2 = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  { everything the program has in its folder; a test compares it with what construir.py makes }
+  PARTES = 'python|backend|frontend|desktop|email-agent|models|licencas|PROGRAMA|PROVA|AgentsDashboard.exe';
+
+var
+  App: String;        { empty until the installer starts changing things }
+  Instalou: Boolean;
+
+{ The program's own "Atualizar" button calls with /ATUALIZAR=<folder>: it opens again at the end, whatever
+  happens, and reads there why it did not work. }
+function PastaDoPedido: String;
+begin
+  Result := ExpandConstant('{param:ATUALIZAR}');
+end;
+
+{ An update does not bring back an icon the person deleted }
+function QuerAtalho: Boolean;
+begin
+  Result := (PastaDoPedido = '') or FileExists(ExpandConstant('{autodesktop}\{#Nome}.lnk'));
+end;
+
+function Mover(De, Para: String): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to 20 do begin
+    Result := RenameFile(De, Para);
+    if Result then exit;
+    Sleep(500);
+  end;
+end;
+
+procedure Apagar(Alvo: String);
+begin
+  if DirExists(Alvo) then DelTree(Alvo, True, True, True) else DeleteFile(Alvo);
+end;
+
+{ Puts the old version back in its place. Also used for what an interrupted update left behind. }
+procedure Devolver;
+var
+  Lista: TArrayOfString;
+  I: Integer;
+begin
+  if not DirExists(App + '\anterior') then exit;
+  Lista := StringSplit(PARTES, ['|'], stExcludeEmpty);
+  for I := 0 to GetArrayLength(Lista) - 1 do
+    if FileOrDirExists(App + '\anterior\' + Lista[I]) then begin
+      Apagar(App + '\' + Lista[I]);
+      if not Mover(App + '\anterior\' + Lista[I], App + '\' + Lista[I]) then exit;  { stays there for the next try }
+    end;
+  RemoveDir(App + '\anterior');
+end;
+
+{ Puts the version that is here aside, so nothing of it mixes with the new one and it can come back.
+  Renaming is immediate and fails if something is in use. The .exe is only copied: whoever clicks on it
+  meanwhile gets an answer. }
+function Guardar: Boolean;
+var
+  Lista: TArrayOfString;
+  I: Integer;
+begin
+  DelTree(App + '\lixo', True, True, True);
+  Result := True;
+  if not DirExists(App + '\python') then exit;  { nothing installed here }
+  Result := CreateDir(App + '\anterior');
+  Lista := StringSplit(PARTES, ['|'], stExcludeEmpty);
+  for I := 0 to GetArrayLength(Lista) - 1 do
+    if Result and FileOrDirExists(App + '\' + Lista[I]) then
+      if Lista[I] = '{#Exe}' then
+        Result := CopyFile(App + '\{#Exe}', App + '\anterior\{#Exe}', False)
+      else
+        Result := Mover(App + '\' + Lista[I], App + '\anterior\' + Lista[I]);
+  if not Result then Devolver;
+end;
 
 function FaltaWebView2: Boolean;
 var
@@ -147,8 +214,12 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if not Fechou then
+  App := ExpandConstant('{app}');
+  Devolver;
+  if not Fechou or not Guardar then
     Result := 'O {#Nome}, ou um agente que usa o Python dele, ainda está aberto. Feche-o (no Gerenciador de Tarefas ele aparece como Python) e tente de novo. Nada foi mudado.';
+  if (Result <> '') and DirExists(PastaDoPedido) then
+    SaveStringsToUTF8File(PastaDoPedido + '\motivo.txt', [Result], False);
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo,
@@ -161,13 +232,26 @@ begin
   Result := Result + MemoTasksInfo;
 end;
 
-#ifdef Teste
-{ backend/paths.py uses another data folder when this file is here }
 procedure CurStepChanged(Passo: TSetupStep);
 begin
-  if Passo = ssPostInstall then SaveStringToFile(ExpandConstant('{app}\PROVA'), '', False);
-end;
+  if Passo <> ssPostInstall then exit;
+#ifdef Teste
+  { backend/paths.py uses another data folder when this file is here }
+  SaveStringToFile(ExpandConstant('{app}\PROVA'), '', False);
 #endif
+  Instalou := True;
+  { renamed first: half of an anterior/ must never be taken for a version to go back to }
+  if DirExists(App + '\anterior') and Mover(App + '\anterior', App + '\lixo') then DelTree(App + '\lixo', True, True, True);
+end;
+
+procedure DeinitializeSetup;
+var
+  R: Integer;
+begin
+  if App = '' then exit;
+  if not Instalou then Devolver;
+  if PastaDoPedido <> '' then Exec(App + '\{#Exe}', '{#Porta}', '', SW_SHOWNORMAL, ewNoWait, R);
+end;
 
 procedure CurUninstallStepChanged(Passo: TUninstallStep);
 begin

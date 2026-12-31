@@ -12,6 +12,8 @@ import { VoiceButton, VoicePage } from './voice.js';
 import { confirmDialog } from './dialogs.js';
 import { initProgram } from './program.js';
 import { LibsBox } from './libs.js';
+import { installs } from './install-popup.js';
+import { startInstalls } from './install-sources.js';
 import {
   esc, fmtDate, fmtDuration, fmtAgo, fmtMem, parseDate, statusLabel, sparkline, copyText,
 } from './util.js';
@@ -74,6 +76,7 @@ function applyVoice(snapshot) {
   voiceButton ??= new VoiceButton($('#voice-ctl'));
   voiceButton.onVoice(snapshot);
   state.voicePage?.onVoice(snapshot);
+  installs.update('voice', snapshot.natural);
 }
 
 function setConn(online) {
@@ -896,12 +899,13 @@ async function refreshTaskBadge() {
 restoreSidebar();
 hydrateIcons();
 bindEvents();
+startInstalls();
 onRoute();
 connect();
 setInterval(tickClocks, 1000);
 refreshTaskBadge();
 setInterval(refreshTaskBadge, 60_000);
 window.addEventListener('taskschange', refreshTaskBadge);
-api.app().then(info => { if (info.program) initProgram(info); }).catch(() => {});
+api.app().then(initProgram).catch(() => {});
 // Fallback in case the WebSocket is slow to connect
 api.list().then(list => { if (!state.loaded) applyAgents(list); }).catch(() => {});

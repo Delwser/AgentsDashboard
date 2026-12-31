@@ -1,6 +1,7 @@
 """The "Instalar bibliotecas" button. Everything here runs without internet."""
 import os
 import subprocess
+import threading
 import zipfile
 
 import pytest
@@ -170,3 +171,16 @@ def test_cleaning_waits_for_a_file_windows_is_still_holding(folder):
     threading.Timer(0.7, held.close).start()
     libs._remove(venv)
     assert not venv.exists()
+
+
+def test_step_and_time_are_told_while_installing(folder, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(libs._Job, "_run", lambda self, cmd, cwd: gate.wait(10))
+    now = [10.0]
+    monkeypatch.setattr(libs, "_clock", lambda: now[0])
+    libs.install(str(folder))
+    now[0] += 42
+    assert wait_for(lambda: libs.state(str(folder)).get("step") == "Criando o ambiente")
+    assert libs.state(str(folder))["elapsed"] == 42
+    gate.set()
+    finish(folder)

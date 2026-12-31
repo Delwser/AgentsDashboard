@@ -21,6 +21,7 @@ import paths
 
 MARK = am.VENV_MARK
 MAX_OUTPUT = 1_000_000  # characters kept per install
+_clock = time.monotonic
 
 _lock = threading.RLock()
 _jobs: Dict[str, "_Job"] = {}
@@ -58,7 +59,8 @@ def state(folder: str, offset: int = 0) -> Dict:
     if now == "needed" and job.failed:
         now = "error"
     output = job.output
-    return {"state": now, "offset": len(output), "output": output[max(0, offset):]}
+    shown = {"state": now, "offset": len(output), "output": output[max(0, offset):]}
+    return {**shown, "step": job.step, "elapsed": int(_clock() - job.began)} if now == "running" else shown
 
 
 def install(folder: str, rebuild: bool = False) -> None:
@@ -122,6 +124,7 @@ class _Job:
     def __init__(self, folder: str):
         self.folder, self.venv = folder, Path(folder) / ".venv"
         self.output, self.failed, self.running = "", False, True
+        self.step, self.began = "Preparando", _clock()
         self._stopped = False
         self._proc: Optional[subprocess.Popen] = None
         self._proc_lock = threading.Lock()
@@ -167,8 +170,10 @@ class _Job:
                 _remove(self.venv)
             self.venv.mkdir()
             (self.venv / MARK).touch()
+            self.step = "Criando o ambiente"
             self._say("Criando o ambiente em .venv…\n")
             self._run([paths.PYTHON, *safe, "-m", "venv", str(self.venv)], str(paths.ROOT))
+            self.step = "Baixando e instalando as bibliotecas"
             self._say("Instalando o que o requirements.txt pede…\n")
             exe = next(p for p in (self.venv / "Scripts" / "python.exe", self.venv / "bin" / "python") if p.exists())
             self._run([str(exe), *safe, "-m", "pip", "install", "--no-input", "--disable-pip-version-check",

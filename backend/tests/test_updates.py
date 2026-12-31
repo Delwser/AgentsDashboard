@@ -1,4 +1,7 @@
 """Asking GitHub, once a day, whether there is a newer version."""
+import http.client
+import socket
+import ssl
 import urllib.error
 
 import pytest
@@ -117,11 +120,54 @@ def test_request_carries_nothing_about_the_person(monkeypatch):
 
         def read(self, limit):
             return b'{"tag_name": "v1.0.0"}'
-
-    def urlopen(req, timeout):
-        sent.append(req)
-        return Answer()
-    monkeypatch.setattr(updates.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(updates.net, "urlopen", lambda *a, **k: sent.append((a, k)) or Answer())
     assert updates._ask_github() == {"tag_name": "v1.0.0"}
-    assert sent[0].full_url == "https://api.github.com/repos/Delwser/AgentsDashboard/releases/latest"
-    assert dict(sent[0].header_items()) == {"User-agent": "AgentsDashboard"} and sent[0].data is None
+    assert sent == [(("https://api.github.com/repos/Delwser/AgentsDashboard/releases/latest",), {"timeout": 10})]
+
+
+# ─── "Verificar agora" ────────────────────────────────────────────────────────
+
+def now(monkeypatch, github):
+    monkeypatch.setattr(updates, "_ask_github", github)
+    return c.post("/api/app/update/check").json()
+
+
+def test_button_finds_a_new_version_even_with_the_daily_check_off(monkeypatch):
+    program.update_settings(check_updates=False)
+    assert now(monkeypatch, GitHub()) == {"state": "new", "version": "99.0.0", "url": PAGE, "error": None}
+    assert shown() is None  # the notice stays off
+    program.update_settings(check_updates=True)
+    assert shown() == {"version": "99.0.0", "url": PAGE}
+
+
+def test_button_asks_every_time(monkeypatch):
+    g = GitHub()
+    now(monkeypatch, g)
+    now(monkeypatch, g)
+    assert g.asked == 2
+
+
+def test_button_says_it_is_the_latest(monkeypatch):
+    got = now(monkeypatch, GitHub({"tag_name": "v" + VERSION, "html_url": PAGE}))
+    assert got["state"] == "latest" and got["version"] == VERSION and got["error"] is None
+
+
+def http_error(code, **headers):
+    return urllib.error.HTTPError("u", code, "x", headers, None)
+
+
+@pytest.mark.parametrize("error,said", [
+    (urllib.error.URLError(socket.gaierror()), "internet"), (TimeoutError(), "demorou"),
+    (urllib.error.URLError(ssl.SSLCertVerificationError("x")), "certificado"), (ConnectionResetError(), "derrubada"),
+    (http_error(403), "bloqueou"), (http_error(403, **{"X-RateLimit-Remaining": "0"}), "uma hora"), (http_error(404), "nenhuma versão"),
+    (http_error(503), "não respondeu"), (ValueError("json"), "não entendeu"), (http.client.IncompleteRead(b""), "não entendeu")])
+def test_button_says_why_it_could_not_ask(monkeypatch, error, said):
+    updates.check(DAY * 10, GitHub())
+    got = now(monkeypatch, GitHub(error=error))
+    assert got["state"] == "error" and said in got["error"]
+    assert shown()  # what was already known is not forgotten
+
+
+def test_button_in_browser_mode_answers_but_saves_nothing(monkeypatch):
+    monkeypatch.setattr(paths, "PROGRAM", False)
+    assert now(monkeypatch, GitHub())["state"] == "new" and not program.SETTINGS_FILE.exists()
