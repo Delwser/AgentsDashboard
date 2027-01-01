@@ -12,6 +12,8 @@ backend/email.json
 backend/tasks.json
 backend/office.json
 backend/voice.json
+backend/conversa.json
+backend/conversa/
 backend/gcal.json
 backend/google_client.json
 backend/google_token.json

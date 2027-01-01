@@ -1,4 +1,6 @@
 """The conversation and the start of the agents, with a fake voice process and real (tiny) agents."""
+import time
+
 import pytest
 from conftest import wait_for
 from fastapi.testclient import TestClient
@@ -14,8 +16,8 @@ SCRIPTS = {"fica": "import time; time.sleep(30)", "cai": "raise SystemExit(3)", 
 
 
 class FakeWorker:
-    def __init__(self, on_event, on_exit):
-        self.on_event, self.on_exit, self.sent, self.stopped = on_event, on_exit, [], False
+    def __init__(self, on_event, on_exit, choice=None):
+        self.on_event, self.on_exit, self.sent, self.stopped, self.choice = on_event, on_exit, [], False, choice
 
     def send(self, order):
         self.sent.append(order)
@@ -32,8 +34,8 @@ class Rig:
                                       check_s=0.6)
         self.svc.start(self.shown.append, lambda: None)
 
-    def new_worker(self, on_event, on_exit):
-        self.workers.append(FakeWorker(on_event, on_exit))
+    def new_worker(self, on_event, on_exit, choice):
+        self.workers.append(FakeWorker(on_event, on_exit, choice))
         return self.workers[-1]
 
     @property
@@ -364,7 +366,7 @@ class LoopWorker:
 def whole(monkeypatch):
     monkeypatch.setattr(voice, "installed", lambda: True)
     made = []
-    svc = voice.VoiceService(worker_factory=lambda e, x: made.append(LoopWorker(e, x)) or made[-1], check_s=0.3)
+    svc = voice.VoiceService(worker_factory=lambda e, x, _choice: made.append(LoopWorker(e, x)) or made[-1], check_s=0.3)
     svc.start(lambda snap: None, lambda: None)
 
     def on(**cfg):
@@ -459,3 +461,292 @@ def test_voice_state_reaches_the_page(api, agents):
     with c.websocket_connect("/ws", headers={"Host": "localhost"}) as ws:
         first = [ws.receive_json()["type"], ws.receive_json()["type"]]
     assert sorted(first) == ["agents_update", "voice"]
+
+
+# ─── Dictating to the Conversa page ───────────────────────────────────────────
+
+def dictate(rig, *parts, end=True):
+    got = []
+    rig.svc.dictate(got.append)
+    for p in parts:
+        rig.worker.on_event({"ev": "text", "text": p, "direct": True, "more": True})
+    if end:
+        rig.worker.on_event({"ev": "silence"})
+    return got
+
+
+def test_dictation_arrives_as_one_text(rig):
+    rig.on()
+    got = dictate(rig, "Como foram os agentes", " hoje? ", "")
+    assert wait_for(lambda: got) and got == ["Como foram os agentes hoje?"]
+    assert rig.orders("listen")[-1] == {"cmd": "listen", "seconds": voice.BUTTON_S, "beep": True, "long": True, "hints": False}
+    assert not rig.svc.expecting
+
+
+def test_dictation_never_becomes_an_order(rig, agents):
+    agents("a", "Alfa")
+    rig.on()
+    am.start_agent("a")
+    before = rig.svc.snapshot()["history"]
+    got = dictate(rig, "Alan, parar todos os agentes")
+    assert wait_for(lambda: got) and running("a")
+    assert rig.svc.snapshot()["history"] == before and rig.said() == []
+
+
+def test_cancel_drops_the_dictation(rig):
+    rig.on()
+    got = dictate(rig, "uma coisa", end=False)
+    rig.svc.cancel()
+    rig.worker.on_event({"ev": "silence"})
+    time.sleep(0.1)
+    assert got == [] and not rig.svc.expecting
+
+
+def test_silence_only_sends_nothing(rig):
+    rig.on()
+    got = dictate(rig)
+    time.sleep(0.1)
+    assert got == [] and not rig.svc.expecting
+
+
+def test_an_order_works_after_a_dictation(rig, agents):
+    agents("a", "Alfa")
+    rig.on()
+    dictate(rig, "oi")
+    rig.hear("iniciar Alfa")
+    assert wait_for(lambda: rig.said())
+
+
+def test_dictate_hushes_speech_first(rig):
+    rig.on()
+    rig.worker.on_event({"ev": "state", "state": "speaking"})
+    rig.svc.dictate(lambda t: None)
+    assert [o["cmd"] for o in rig.worker.sent][-2:] == ["cancel", "listen"]
+
+
+def test_dictate_needs_the_voice_on(rig):
+    with pytest.raises(voice.Unavailable):
+        rig.svc.dictate(lambda t: None)
+
+
+def test_speak(rig):
+    assert rig.svc.speak("Oi.") is False
+    rig.on()
+    assert rig.svc.speak("Dois rodaram.") is True
+    assert rig.said() == ["Dois rodaram."] and rig.svc.snapshot()["history"] == []
+
+
+@pytest.mark.parametrize("end", ["mic", "crash"])
+def test_what_was_dictated_survives_a_failure(rig, end):
+    rig.on()
+    got, kept = [], []
+    rig.svc.dictate(got.append, kept.append)
+    rig.worker.on_event({"ev": "text", "text": "dois minutos de fala", "direct": True, "more": True})
+    if end == "mic":
+        rig.worker.on_event({"ev": "error", "code": "mic", "msg": "sumiu"})
+    else:
+        rig.worker.on_exit(1)
+    assert wait_for(lambda: kept) and kept == ["dois minutos de fala"] and got == []
+
+
+# ─── The call ─────────────────────────────────────────────────────────────────
+
+def phone(rig, beep=True):
+    got = {"done": [], "broke": [], "gone": []}
+    rig.svc.hear_call(got["done"].append, got["broke"].append, got["gone"].append, beep)
+    return got
+
+
+def test_a_call_waits_long_for_the_first_word_and_little_after_it(rig):
+    rig.on()
+    got = phone(rig)
+    assert rig.orders("listen")[-1] == {"cmd": "listen", "seconds": voice.CALL_S, "beep": True, "long": True, "pause": voice.CALL_PAUSE_S,
+                                        "most": voice.CALL_S + 120, "hints": False}
+    rig.worker.on_event({"ev": "text", "text": "parar tudo", "direct": True, "more": True})
+    rig.worker.on_event({"ev": "silence"})
+    assert wait_for(lambda: got["done"]) and got == {"done": ["parar tudo"], "broke": [], "gone": []}
+
+
+def test_a_call_hears_only_after_what_is_being_said(rig):
+    rig.on()
+    rig.svc.speak("Um.")
+    rig.worker.on_event({"ev": "state", "state": "speaking"})
+    rig.svc.speak("Dois.")
+    rig.svc.speak("Três.")
+    phone(rig)
+    assert rig.said() == ["Um."] and rig.orders("listen") == []
+    rig.worker.on_event({"ev": "state", "state": "idle"})
+    assert rig.said() == ["Um.", "Dois. Três."]  # together: no pause between them
+    assert [o["cmd"] for o in rig.worker.sent][-2:] == ["say", "listen"]
+
+
+def test_silence_cancel_and_crash_are_told_to_the_call(rig):
+    rig.on()
+    a = phone(rig)
+    rig.worker.on_event({"ev": "silence"})
+    b = phone(rig)
+    rig.svc.cancel()
+    c_ = phone(rig)
+    rig.worker.on_exit(1)
+    assert wait_for(lambda: a["gone"] and b["gone"] and c_["gone"])
+    assert a["gone"] == b["gone"] == c_["gone"] == [False]
+
+
+def test_hushing_during_a_call_says_it_was_speaking(rig):
+    rig.on()
+    rig.svc.speak("Um.")
+    rig.worker.on_event({"ev": "state", "state": "speaking"})
+    got = phone(rig)
+    rig.svc.cancel()
+    assert wait_for(lambda: got["gone"]) and got["gone"] == [True]
+
+
+def test_during_a_call_nothing_becomes_an_order(rig, agents):
+    rig.on(wake=True, name="Alan")
+    got = phone(rig)
+    rig.worker.on_event({"ev": "text", "text": "oi", "direct": True, "more": True})
+    rig.worker.on_event({"ev": "silence"})
+    assert wait_for(lambda: got["done"])
+    before = len(rig.worker.sent)
+    rig.hear("Alan, iniciar Email-agent", direct=False)
+    rig.svc.listen()
+    time.sleep(0.2)
+    assert len(rig.worker.sent) == before and never_started("e")
+    rig.svc.end_call()
+    rig.hear("Alan, iniciar Email-agent", direct=False)
+    assert wait_for(lambda: running("e"))
+
+
+def test_ending_a_call_tells_nobody(rig):
+    rig.on()
+    got = phone(rig)
+    rig.svc.end_call()
+    time.sleep(0.1)
+    assert got["gone"] == [] and rig.worker.sent[-1] == {"cmd": "cancel"}
+
+
+def test_a_call_needs_the_voice_on(rig):
+    with pytest.raises(voice.Unavailable):
+        phone(rig)
+
+
+# ─── Who answers: this PC, the AI or both ─────────────────────────────────────
+
+class Brain:
+    def __init__(self, rig, mode, there=True):
+        self.asked, self.stopped = [], 0
+        rig.svc.link(self.asked.append, self._stop, lambda: there)
+        rig.on(wake=True, name="Havoc", brain=mode)
+
+    def _stop(self):
+        self.stopped += 1
+
+
+def test_local_never_asks_the_ai(rig, agents):
+    b = Brain(rig, "local")
+    rig.hear("Havoc, por que o céu é azul?", direct=False)
+    time.sleep(0.1)
+    assert b.asked == [] and rig.said() == ["Não entendi"]
+
+
+def test_hybrid_does_what_it_knows_and_asks_the_rest(rig, agents):
+    b = Brain(rig, "hibrido")
+    rig.hear("Havoc, iniciar Email-agent", direct=False)
+    assert wait_for(lambda: rig.said()) and running("e") and b.asked == []  # it said how it went
+    rig.hear("Havoc, avalia o ambiente do meu PC", direct=False)
+    assert wait_for(lambda: b.asked == ["avalia o ambiente do meu PC"])
+    assert rig.shown[-1]["history"][0] == {**rig.shown[-1]["history"][0], "heard": "Havoc, avalia o ambiente do meu PC", "did": voice.TO_AI}
+
+
+def test_cloud_sends_everything_said_to_it(rig, agents):
+    b = Brain(rig, "nuvem")
+    rig.hear("Havoc, iniciar Email-agent", direct=False)
+    assert wait_for(lambda: b.asked == ["iniciar Email-agent"]) and never_started("e")
+
+
+@pytest.mark.parametrize("mode", ["hibrido", "nuvem"])
+def test_talk_that_was_not_for_it_never_leaves(rig, mode):
+    b = Brain(rig, mode)
+    rig.hear("amanhã eu vou ao banco pagar a conta", direct=False)
+    time.sleep(0.1)
+    assert b.asked == [] and rig.said() == []
+
+
+@pytest.mark.parametrize("mode", ["hibrido", "nuvem"])
+def test_only_the_name_opens_the_microphone_for_the_question(rig, mode):
+    b = Brain(rig, mode)
+    rig.hear("Havoc", direct=False)
+    assert rig.orders("listen") and b.asked == []
+    for part in ("como está a memória?", "E o disco?"):  # a question may have pauses
+        rig.worker.on_event({"ev": "text", "text": part, "direct": True, "more": True})
+    rig.worker.on_event({"ev": "silence"})
+    assert wait_for(lambda: b.asked == ["como está a memória? E o disco?"])
+
+
+def test_cancel_silences_the_ai(rig):
+    b = Brain(rig, "nuvem")
+    rig.hear("Havoc, cancela", direct=False)
+    assert wait_for(lambda: b.stopped == 1) and b.asked == [] and rig.worker.sent[-1] == {"cmd": "cancel"}
+
+
+def test_without_the_module_it_goes_on_local(rig, agents):
+    b = Brain(rig, "nuvem", there=False)
+    rig.hear("Havoc, iniciar Email-agent", direct=False)
+    assert wait_for(lambda: running("e")) and b.asked == [] and not rig.svc.snapshot()["can_think"]
+
+
+def test_the_test_button_tells_it_would_go_to_the_ai(rig):
+    b = Brain(rig, "nuvem")
+    rig.svc.listen(test=True)
+    rig.worker.on_event({"ev": "text", "text": "Havoc, avalia o ambiente", "direct": True})
+    assert rig.svc.snapshot()["test"]["kind"] == "cloud" and b.asked == []
+
+
+def test_hears_the_answer_to_what_the_ai_asked(rig):
+    rig.on()
+    got = []
+    rig.svc.speak("Quer que eu reinicie?")
+    rig.svc.hear_answer(got.append)
+    assert [o["cmd"] for o in rig.worker.sent][-2:] == ["say", "listen"]  # the process does one at a time
+    assert rig.orders("listen")[-1]["seconds"] == voice.ANSWER_S and not rig.svc.in_call
+    rig.worker.on_event({"ev": "text", "text": "sim", "direct": True, "more": True})
+    rig.worker.on_event({"ev": "silence"})
+    assert wait_for(lambda: got == ["sim"])
+
+
+# ─── What the AI asks the dashboard to do ─────────────────────────────────────
+
+def test_the_ai_starts_what_the_person_asked_for(rig, agents):
+    rig.on()
+    assert "Email-agent" in rig.svc.order("iniciar Email-agent", ["liga o email pra mim"]) and running("e")
+
+
+@pytest.mark.parametrize("text, said", [
+    ("iniciar Email-agent", ["como está o painel?"]),                  # nobody spoke of it
+    ("iniciar Email-agent", ["por que o email falhou?"]),              # spoke of it, did not ask to start
+    ("parar todos os agentes", ["para o email"]),
+    ("criar tarefa transferir dinheiro", ["lê o registro do email"]),
+    ("formatar o disco", ["formata o disco"]),                         # not an order of the dashboard
+])
+def test_the_ai_does_not_do_what_the_person_did_not_ask(rig, agents, text, said):
+    """What it reads in a log could tell it to."""
+    rig.on()
+    with pytest.raises(voice.Problem):
+        rig.svc.order(text, said)
+    assert never_started("e")
+
+
+def test_the_ai_asks_before_what_needs_a_yes(rig, agents):
+    rig.on()
+    vc.set_agent("e", "", True, {"e": "Email-agent"})
+    with pytest.raises(voice.Problem, match="confirm"):
+        rig.svc.order("iniciar Email-agent", ["inicia o email"])
+    assert never_started("e")
+    rig.svc.order("iniciar Email-agent", ["inicia o email", "sim"])
+    assert running("e")
+
+
+def test_the_ai_reads_and_opens_pages_freely(rig, agents):
+    rig.on()
+    assert "Email-agent" in rig.svc.order("listar agentes", ["tudo bem?"])
+    assert rig.svc.order("abrir a aba tarefas", ["tudo bem?"])

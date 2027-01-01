@@ -8,7 +8,7 @@ import json
 import ssl
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import NamedTuple, Optional
 
 from .clock import BRT
@@ -16,6 +16,7 @@ from .clock import BRT
 B3 = "https://cotacao.b3.com.br/mds/api/v1/"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
 TIMEOUT = 15
+CHART_DAYS = 31
 
 
 class Offline(Exception):
@@ -33,6 +34,7 @@ class Quote(NamedTuple):
 class History(NamedTuple):
     pontos: list             # [["AAAA-MM-DD", fechamento], ...]
     quote: Optional[Quote]
+    proventos: list = []     # [["AAAA-MM-DD" (data ex), valor por cota], ...] de um ano
 
 
 def _context() -> ssl.SSLContext:
@@ -88,7 +90,7 @@ def _b3_day(code: str, get) -> Optional[str]:
 
 
 def yahoo(code: str, get=get_json) -> Optional[History]:
-    data = get(f"{YAHOO}{code}.SA?range=1mo&interval=1d")
+    data = get(f"{YAHOO}{code}.SA?range=1y&interval=1d&events=div")
     if data is None:
         return None
     try:
@@ -97,11 +99,17 @@ def yahoo(code: str, get=get_json) -> Optional[History]:
         closes = result["indicators"]["quote"][0].get("close") or []
         points = [[datetime.fromtimestamp(t, BRT).date().isoformat(), round(float(c), 4)]
                   for t, c in zip(result.get("timestamp") or [], closes) if _number(c)]
+        paid = (result.get("events") or {}).get("dividends") or {}
+        paid = sorted([datetime.fromtimestamp(p["date"], BRT).date().isoformat(), float(p["amount"])]
+                      for p in paid.values() if _number(p["amount"]) and p["amount"] > 0)
         price = meta.get("regularMarketPrice")
         name = " ".join(str(meta.get("longName") or meta.get("shortName") or code).split())
-    except (KeyError, IndexError, TypeError, ValueError, OSError, OverflowError):
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError, OverflowError):
         raise Offline("resposta do Yahoo em outro formato") from None
     quote = None
     if _number(price) and price > 0 and len(points) >= 2:
         quote = Quote(name, float(price), (price / points[-2][1] - 1) * 100, points[-1][0], "Yahoo")
-    return History(points, quote)
+    if points:
+        first = (datetime.fromisoformat(points[-1][0]) - timedelta(days=CHART_DAYS)).date().isoformat()
+        points = [p for p in points if p[0] >= first]
+    return History(points, quote, paid)

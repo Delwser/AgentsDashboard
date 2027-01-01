@@ -18,19 +18,21 @@ import types
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
-import paths
+import voice_models
 import voice_natural
 from voice_when import in_words
 
 NATURAL_GAIN = 1.5   # they are recorded about 3 dB lower than the Windows voices
-MODEL_DIR = paths.MODELS / "voz-small"
 RATE = 16000
 BLOCK_S = 0.1
 SILENCE_S = 0.6      # silence that ends a sentence
 EDGE_S = 0.3         # kept before and after the speech
 KEEP_S = 1.0         # kept while nobody speaks, so the start of a sentence isn't lost
-WINDOW_S = 10        # audio the model looks at (its default is 30): about 3x faster
-MAX_S = WINDOW_S - 1
+MAX_S = 9            # of one sentence: fits in what the light model looks at (voice_models)
+WHOLE_S = 28         # of one piece of a long dictation: fits in the 30 s of any Whisper
+LOOK_S = 5           # of the end of a long piece, to see if the speech stopped
+PAUSE_S = 2          # silence that ends a long dictation
+LONG_S = 120         # and the most it lasts
 RETRY_MIC_S = 5
 TAIL_S = 0.3         # silence after a sentence, so cutting the sound at its end cuts nothing
 NO_LIBS = 3          # exit code
@@ -50,27 +52,37 @@ class Segmenter:
     `speech(blocks)` returns (start, end) of the speech in seconds, or None."""
 
     def __init__(self, speech: Callable):
-        self._speech = speech
+        self._speech, self.cut = speech, False
         self.reset()
 
     def reset(self) -> None:
         self._buf: List = []
+        self._first = self._last = 0  # blocks with speech
         self.hearing = False
 
-    def feed(self, block) -> Optional[List]:
+    def feed(self, block, silence: float = SILENCE_S, most: float = MAX_S) -> Optional[List]:
+        """`silence` ends the sentence; `most` ends it anyway, and then `cut` is true."""
         self._buf.append(block)
-        found = self._speech(self._buf)
-        self.hearing = found is not None
-        if not found:
-            self._buf = self._buf[-round(KEEP_S / BLOCK_S):]
-            return None
-        first, last = round(found[0] / BLOCK_S), round(found[1] / BLOCK_S)
         size = len(self._buf)
-        if size - last < round(SILENCE_S / BLOCK_S) and size < round(MAX_S / BLOCK_S):
+        if size > round(MAX_S / BLOCK_S):  # looking at all of it, ten times a second, would be too much for a slow PC
+            skip = size - round(LOOK_S / BLOCK_S)
+            found = self._speech(self._buf[skip:])
+            if found:
+                self._last = skip + round(found[1] / BLOCK_S)
+        else:
+            found = self._speech(self._buf)
+            self.hearing = found is not None
+            if not found:
+                self._buf = self._buf[-round(KEEP_S / BLOCK_S):]
+                return None
+            self._first, self._last = (round(s / BLOCK_S) for s in found)
+        over = size - self._last >= round(silence / BLOCK_S)
+        if not over and size < round(most / BLOCK_S):
             return None
         edge = round(EDGE_S / BLOCK_S)
-        out = self._buf[max(0, first - edge):last + edge]
+        out = self._buf[max(0, self._first - edge):self._last + edge]
         self.reset()
+        self.cut = not over
         return out
 
 
@@ -84,6 +96,8 @@ class Loop:
         self.seg, self.clock, self.idle_wait = segmenter, clock, idle_wait
         self.cfg = {"wake": False, "mic": "", "voice": "", "volume": 80, "hints": ""}
         self.direct_until: Optional[float] = None  # set while a `listen` is open
+        self._long_until: Optional[float] = None   # and this, when it goes on until a longer pause
+        self._hints = True
         self._retry_at: Optional[float] = None     # set while the microphone is failing
         self._state = "idle"
         self._hushed = threading.Event()
@@ -132,7 +146,8 @@ class Loop:
             self._open()  # someone is being heard: go on with the new microphone
 
     def _do_listen(self, o: dict) -> None:
-        self._listen(o.get("seconds", 8), bool(o.get("beep")))
+        self._listen(o.get("seconds", 8), bool(o.get("beep")), bool(o.get("long")),
+                     o.get("pause", PAUSE_S), o.get("most", LONG_S), o.get("hints", True))
 
     def _do_cancel(self, _o: dict) -> None:
         self._hushed.clear()
@@ -163,12 +178,15 @@ class Loop:
             self._rest()
 
     # ── microphone ──
-    def _listen(self, seconds: float, beep: bool) -> None:
+    def _listen(self, seconds: float, beep: bool, long: bool = False, pause: float = PAUSE_S, most: float = LONG_S,
+                hints: bool = True) -> None:
         self.seg.reset()
         self._retry_at = None  # someone is waiting: tell them again if it still fails
         if not self._open():
             return
         self.direct_until = self.clock() + seconds
+        self._long_until, self._pause = self.clock() + most if long else None, pause
+        self._hints = hints
         self._show("hearing")
         if beep:
             self.speaker.beep(self.cfg["volume"])
@@ -206,13 +224,20 @@ class Loop:
             self._state = ""  # the next state is always sent, and clears the error on screen
 
     def _hear(self) -> None:
+        direct = self.direct_until is not None
+        long = direct and self._long_until is not None
         try:
-            sentence = self.seg.feed(self.mic.read())
+            block = self.mic.read()
+            # whole, not sentence by sentence: in pieces, each one loses the sense of the others
+            sentence = self.seg.feed(block, self._pause, min(WHOLE_S, self._long_until - self.clock())) if long else self.seg.feed(block)
         except MicError as e:
             self._mic_failed(e)
             return
-        direct = self.direct_until is not None
-        if sentence:
+        if sentence and long:
+            goes_on = self.seg.cut and self.clock() < self._long_until
+            self.send({"ev": "text", "text": self._text(sentence, True), "direct": True, "more": True})
+            self.direct_until = self.clock() + (self._pause if goes_on else 0)
+        elif sentence:
             if direct:
                 self.direct_until = None
                 self._show("thinking")
@@ -224,9 +249,9 @@ class Loop:
             self.send({"ev": "silence"})
             self._rest()
 
-    def _text(self, sentence: List) -> str:
+    def _text(self, sentence: List, careful: bool = False) -> str:
         try:
-            return self.recognize(sentence, self.cfg["hints"])
+            return self.recognize(sentence, "" if careful and not self._hints else self.cfg["hints"], careful)
         except Exception as e:  # noqa: BLE001 - one bad sentence must not stop the listening
             print(f"[voz] reconhecimento falhou: {type(e).__name__}", file=sys.stderr)
             return ""
@@ -327,7 +352,11 @@ def _allow_no_av() -> None:
 
 
 class Recognizer:
-    def __init__(self, model_dir: Path = MODEL_DIR):
+    def __init__(self, choice: voice_models.Choice = voice_models.LIGHT):
+        model_dir, gpu = choice.folder, choice.device == "gpu"
+        if gpu:  # found by its folder, and before the library is loaded
+            os.add_dll_directory(str(voice_models.GPU.folder))
+            os.environ["PATH"] = f"{voice_models.GPU.folder}{os.pathsep}{os.environ['PATH']}"
         _allow_no_av()
         os.environ["HF_HUB_OFFLINE"] = "1"  # the model is already here; never look for it online
         import faster_whisper.transcribe as ft
@@ -336,13 +365,14 @@ class Recognizer:
         from faster_whisper.vad import VadOptions, get_speech_timestamps
         if not (model_dir / "model.bin").exists():
             raise FileNotFoundError("O modelo de voz não foi baixado")
-        if not getattr(ft, "_short_window", False):
-            pad = ft.pad_or_trim
-            ft.pad_or_trim = lambda a, length=3000, *, axis=-1: pad(a, WINDOW_S * 100, axis=axis)
-            ft._short_window = True
+        pad = ft.pad_or_trim = getattr(ft, "_whole_pad", ft.pad_or_trim)
+        ft._whole_pad = pad
+        self._usual = self._window = choice.window
+        ft.pad_or_trim = lambda a, length=3000, *, axis=-1: pad(a, self._window * 100, axis=axis)
         self._np, self._vad = np, get_speech_timestamps
         self._vad_options = VadOptions(min_silence_duration_ms=300, speech_pad_ms=0)
-        self._model = WhisperModel(str(model_dir), device="cpu", compute_type="int8",
+        self._model = WhisperModel(str(model_dir), device="cuda" if gpu else "cpu",
+                                   compute_type="int8_float16" if gpu else "int8",
                                    cpu_threads=min(6, os.cpu_count() or 4), local_files_only=True)
         self([np.zeros(RATE, np.float32)], "")  # the first run is slower: do it now
 
@@ -352,11 +382,25 @@ class Recognizer:
         found = self._vad(self._np.concatenate(blocks), self._vad_options)
         return (found[0]["start"] / RATE, found[-1]["end"] / RATE) if found else None
 
-    def __call__(self, blocks: List, hints: str) -> str:
+    def __call__(self, blocks: List, hints: str, careful: bool = False) -> str:
+        """`careful`: free speech, maybe long. It weighs more guesses, and tries again if it starts to repeat itself."""
+        audio = self._np.concatenate(blocks)
+        self._window = self._usual if len(audio) <= (self._usual - 1) * RATE else 30
         parts, _ = self._model.transcribe(
-            self._np.concatenate(blocks), language="pt", beam_size=1, temperature=0.0, without_timestamps=True,
+            audio, language="pt", beam_size=5 if careful else 1, temperature=(0.0, 0.4) if careful else 0.0, without_timestamps=True,
             condition_on_previous_text=False, hotwords=hints or None)
         return " ".join(p.text.strip() for p in parts)
+
+
+def open_recognizer(choice: voice_models.Choice) -> Tuple[Recognizer, voice_models.Choice]:
+    """And what was really opened: a card without free memory can't leave the person without the assistant."""
+    try:
+        return Recognizer(choice), choice
+    except Exception as e:  # noqa: BLE001 - whatever the card complains about
+        if choice.device != "gpu":
+            raise
+        print(f"[voz] placa de vídeo: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        return Recognizer(voice_models.LIGHT), voice_models.LIGHT
 
 
 def _synth(folder: Path):
@@ -438,7 +482,7 @@ class Speaker:
             self._natural = None
         elif self._natural is None:
             try:
-                self._natural = _synth(voice_natural.FOLDER)
+                self._natural = _synth(voice_natural.PACK.folder)
             except Exception as e:  # noqa: BLE001 - the next answer tries again and tells
                 print(f"[voz] voz natural: {type(e).__name__}: {e}", file=sys.stderr)
 
@@ -475,7 +519,7 @@ class Speaker:
             voice = natural.windows
             if voice_natural.ready():
                 try:
-                    self._natural = self._natural or _synth(voice_natural.FOLDER)
+                    self._natural = self._natural or _synth(voice_natural.PACK.folder)
                     wav = self._natural_wav(text, natural.style)
                     if then:
                         self._make_ahead(then, natural.style)
@@ -521,13 +565,13 @@ class Speaker:
         threading.Thread(target=play, daemon=True).start()
 
 
-def build(send: Callable) -> Loop:
+def build(send: Callable, choice: voice_models.Choice = voice_models.LIGHT) -> Loop:
     """The loop with the real pieces; raises when the voice libraries or the model are missing."""
     import numpy as np
     import sounddevice as sd
-    recognizer, speaker, mic = Recognizer(), Speaker(np), Mic(sd)
+    (recognizer, choice), speaker, mic = open_recognizer(choice), Speaker(np), Mic(sd)
     loop = Loop(mic, recognizer, speaker, send, Segmenter(recognizer.speech))
-    send({"ev": "ready", "mics": mic.names(),
+    send({"ev": "ready", "mics": mic.names(), "model": choice.model, "device": choice.device,
           "voices": [n for n, lang in speaker.voices() if lang.lower().startswith("pt")]})
     return loop
 
@@ -544,7 +588,7 @@ def main() -> int:
             os._exit(0)  # the dashboard is gone
 
     try:
-        loop = build(send)
+        loop = build(send, voice_models.from_args(sys.argv[1:]))
     except Exception as e:  # noqa: BLE001 - whatever is missing, the dashboard shows how to install
         send({"ev": "error", "code": "model", "msg": f"A voz não está instalada direito ({type(e).__name__}: {e})"})
         return NO_LIBS

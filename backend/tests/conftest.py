@@ -108,7 +108,11 @@ def isolated_voice(tmp_path, monkeypatch):
     import voice_config
     import voice_natural
     monkeypatch.setattr(voice_config, "VOICE_FILE", tmp_path / "voice.json")
-    monkeypatch.setattr(voice_natural, "FOLDER", tmp_path / "voz-natural")
+    import voice_models
+    monkeypatch.setattr(voice_natural.PACK, "folder", tmp_path / "voz-natural")
+    monkeypatch.setattr(voice_models.PRECISE, "folder", tmp_path / "voz-precisa")
+    monkeypatch.setattr(voice_models.GPU, "folder", tmp_path / "voz-placa")
+    monkeypatch.setattr(voice_models, "card", lambda: None)
     yield
 
 
@@ -117,4 +121,19 @@ def isolated_program(tmp_path, monkeypatch):
     """Every test gets its own programa.json."""
     import program
     monkeypatch.setattr(program, "SETTINGS_FILE", tmp_path / "programa.json")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def isolated_chat(tmp_path, monkeypatch):
+    """Every test gets its own conversa.json, and no AI tool of this PC is ever opened."""
+    import chat_claude
+    import chat_config
+    import chat_provider
+    import chat_tools
+    monkeypatch.setattr(chat_config, "CONFIG_FILE", tmp_path / "conversa.json")
+    monkeypatch.setattr(chat_provider, "FOLDER", tmp_path / "conversa")
+    monkeypatch.setattr(chat_provider, "EMPTY", tmp_path / "conversa" / "vazia")
+    monkeypatch.setattr(chat_claude, "find", lambda: None)
+    chat_tools.forget()
     yield

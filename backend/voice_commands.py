@@ -54,10 +54,11 @@ COMMANDS = (
 BY_ID = {c.id: c for c in COMMANDS}
 
 PAGES = {"agentes": "#/", "escritorio": "#/escritorio", "emails": "#/emails", "tarefas": "#/tarefas",
-         "financas": "#/financas", "terminal": "#/terminal", "modulos": "#/modulos", "personalizar": "#/personalizar",
+         "financas": "#/financas", "conversa": "#/conversa", "terminal": "#/terminal", "modulos": "#/modulos",
+         "personalizar": "#/personalizar",
          "voz": "#/voz"}
 PAGE_TITLES = {"#/": "Agentes", "#/escritorio": "Escritório", "#/emails": "E-mails", "#/tarefas": "Tarefas",
-               "#/financas": "Finanças",
+               "#/financas": "Finanças", "#/conversa": "Conversa",
                "#/terminal": "Terminal", "#/modulos": "Módulos", "#/personalizar": "Personalizar", "#/voz": "Voz"}
 
 
@@ -285,6 +286,23 @@ def _nearest(words: List[str], routines: Sequence[Routine]) -> Optional[Order]:
         if score >= best:
             best, found = score, order
     return found
+
+
+def asked_for(cid: str, agent: Optional[VoiceAgent], said: Sequence[str]) -> bool:
+    """Whether the person's own last messages (`said`) ask for this. The AI also reads logs and files, and
+    what is written there can't start, stop or create anything."""
+    words = [w for text in said for w in norm(text)]
+    starts = any(_ratio(w, v) >= VERB_RATIO for w in words for v in VERBS)
+    stops = "para" in words or any(w in STOP for w in words)
+    if cid in ("start_all", "start_all_advanced", "stop_all"):
+        return any(_in(w, IDEAS["all"]) for w in words) and (stops if cid == "stop_all" else starts)
+    if cid.startswith("task_"):
+        return any(_in(w, IDEAS["task"]) or w.startswith(("lembr", "anot")) for w in words)
+    if not agent:
+        return False
+    called = [w for w in norm(agent.name) + norm(agent.nick) if len(w) > 2 and w not in ("agent", *IDEAS["agent"])] or norm(agent.name)
+    verb = {"start": starts, "stop": stops, "restart": any(w.startswith("reinici") for w in words)}[cid]
+    return verb and any(_ratio(w, c) >= CLOSE for w in words for c in called)
 
 
 def _unglued(text: str, name: str) -> Optional[str]:

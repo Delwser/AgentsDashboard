@@ -58,8 +58,25 @@ export const voiceApi = {
   cancel: () => request('/voice/cancel', { method: 'POST' }),
   sample: () => request('/voice/sample', { method: 'POST' }),
   natural: () => request('/voice/natural', { method: 'POST' }),
+  download: what => request(`/voice/download/${what}`, { method: 'POST' }),
   commands: () => request('/voice/commands'),
   setRoutines: routines => request('/voice/routines', { method: 'PUT', body: json({ routines }) }),
+};
+
+export const chatApi = {
+  get: () => request('/chat'),
+  send: text => request('/chat/send', { method: 'POST', body: json({ text }) }),
+  dictate: () => request('/chat/dictate', { method: 'POST' }),
+  stop: () => request('/chat/stop', { method: 'POST' }),
+  call: () => request('/chat/call', { method: 'POST' }),
+  interrupt: () => request('/chat/interrupt', { method: 'POST' }),
+  hangUp: () => request('/chat/hang-up', { method: 'POST' }),
+  fresh: () => request('/chat/new', { method: 'POST' }),
+  /** `forgive`: the person says they signed in, so believe the tools again. */
+  check: (forgive = true) => request('/chat/check', { method: 'POST', body: json({ forgive }) }),
+  login: provider => request('/chat/login', { method: 'POST', body: json({ provider }) }),
+  config: data => request('/chat/config', { method: 'PUT', body: json(data) }),
+  answer: (id, allow) => request(`/chat/ask/${encodeURIComponent(id)}`, { method: 'POST', body: json({ allow }) }),
 };
 
 export const taskApi = {
@@ -87,6 +104,7 @@ export const financeApi = {
   view: () => request('/finance'),
   add: codigo => request('/finance/assets', { method: 'POST', body: json({ codigo }) }),
   remove: codigo => request(`/finance/assets/${encodeURIComponent(codigo)}`, { method: 'DELETE' }),
+  setQuantity: (codigo, quantidade) => request(`/finance/assets/${encodeURIComponent(codigo)}`, { method: 'PUT', body: json({ quantidade }) }),
   refresh: () => request('/finance/refresh', { method: 'POST' }),
 };
 

@@ -320,6 +320,8 @@ class Janela:
         return ao_fechar(self._saindo, self._esconder, lambda: bool(user32.GetSystemMetrics(0x2000)))  # SM_SHUTTINGDOWN
 
     def _esconder(self) -> None:
+        import main
+        main.chat_service.hang_up()  # with the window closed nobody sees that the microphone is open
         self._guardar_posicao()
         self._w.hide()
         if not self._program.settings()["tray_notice_shown"]:
@@ -337,7 +339,10 @@ class Janela:
             print(f"[programa] não guardou {', '.join(mudou)}: {e}")
 
     def _guardar_posicao(self) -> None:
-        h, r = wintypes.HWND(self._hwnd()), wintypes.RECT()
+        try:
+            h, r = wintypes.HWND(self._hwnd()), wintypes.RECT()
+        except AttributeError:
+            return  # asked to leave while the window was still being made
         if user32.IsWindowVisible(h) and not user32.IsIconic(h) and not user32.IsZoomed(h) and user32.GetWindowRect(h, ctypes.byref(r)):
             self._guardar(window=[r.left, r.top, r.right - r.left, r.bottom - r.top])
 
@@ -384,6 +389,7 @@ class Servidor:
 
         import main
         main.ALLOWED_ORIGINS.update(f"http://{h}:{port}" for h in ("localhost", "127.0.0.1"))
+        main.chat_service.url = f"http://127.0.0.1:{port}"
         self._srv = uvicorn.Server(uvicorn.Config(main.app, host=main.HOST, port=port, log_level="warning",
                                                   timeout_graceful_shutdown=5))
         self._t = threading.Thread(target=self._srv.run, daemon=True)

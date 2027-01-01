@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Set
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -20,6 +20,10 @@ import commands as cmds
 import email_bridge as eb
 import email_ai
 import email_setup
+import chat
+import chat_config
+import chat_provider
+import computer
 import finance_bridge as fb
 import gcal_sync
 import import_data
@@ -35,9 +39,10 @@ import updates
 import voice
 import voice_commands
 import voice_config
+import voice_models
 from models import (AgentAction, AgentCreate, AgentUpdate, AppQuit, AppSettings, AppShow, BulkAction, CommandCreate,
                     CommandUpdate, EmailAccount, EmailConfig, EmailLimit, EmailProfile, EmailRescore,
-                    EmailRule, EmailSummary, FinanceAsset, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
+                    ChatAnswer, ChatAsk, ChatCheck, ChatConfig, ChatLogin, ChatOrder, ChatSend, EmailRule, EmailSummary, FinanceAsset, FinanceQuantity, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
                     TaskUpdate, TerminalCreate, TerminalUpdate, VoiceAgentSettings, VoiceListen,
                     VoiceRoutines, VoiceSettings)
 from version import VERSION
@@ -73,6 +78,23 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 voice_service = voice.VoiceService()
+chat_service = chat.ChatService(
+    speak=lambda text: voice_service.speak(text),
+    hear=voice_service.hear_call, hang=voice_service.end_call,
+    obey=voice_service.order, more=voice_service.hear_answer,
+    bridge=lambda: (f := modules.folder("conversa")) and str(f / modules.CATALOG["conversa"].marker),
+    url=f"http://127.0.0.1:{PORT}")
+
+
+voice_service.link(chat_service.asked, chat_service.stop, lambda: bool(modules.folder("conversa")))
+
+
+def chat_module_changed():
+    if not modules.folder("conversa"):
+        chat_service.new()
+
+
+modules.changed.append(chat_module_changed)
 
 
 async def broadcast_agents():
@@ -91,6 +113,12 @@ async def status_broadcaster():
                 print(f"[broadcaster] {e}")
 
 
+def end_hidden_call():
+    """No page shows that the microphone is open."""
+    if not manager.active:
+        chat_service.hang_up()
+
+
 async def voice_ticker():
     """Routines with a time, and agents that failed, told by the voice assistant."""
     while True:
@@ -99,6 +127,11 @@ async def voice_ticker():
             await asyncio.to_thread(voice_service.tick, datetime.now())
         except Exception as e:  # keep the loop alive no matter what
             print(f"[voz] {e}")
+        try:
+            await asyncio.to_thread(end_hidden_call)
+            await asyncio.to_thread(chat_service.tick)
+        except Exception as e:  # nor may the conversation end the routines
+            print(f"[conversa] {type(e).__name__}")
 
 
 @asynccontextmanager
@@ -137,6 +170,7 @@ async def lifespan(_app: FastAPI):
         else:
             webbrowser.open(f"{reminders.PANEL_URL}/{route}")
 
+    chat_service.show = lambda snap: from_thread(manager.broadcast({"type": "chat", **snap}))
     voice_service.actions.navigate = navigate
     voice_service.actions.tasks_changed = lambda: from_thread(manager.broadcast({"type": "tasks"}))
     reminders.spoken = voice_service.reminder
@@ -147,6 +181,7 @@ async def lifespan(_app: FastAPI):
         threading.Thread(target=updates.check_forever, args=(closing.wait,), daemon=True).start()
     yield
     closing.set()
+    await asyncio.to_thread(chat_service.close)
     await asyncio.to_thread(voice_service.stop)
     task.cancel()
     voice_task.cancel()
@@ -242,6 +277,21 @@ async def _voice_invalid(_r, e):
 @app.exception_handler(voice.Unavailable)
 async def _voice_unavailable(_r, e):
     return JSONResponse({"detail": str(e)}, status_code=409)
+
+
+@app.exception_handler(chat_config.Invalid)
+async def _chat_invalid(_r, e):
+    return JSONResponse({"detail": str(e)}, status_code=400)
+
+
+@app.exception_handler(chat_provider.Problem)
+async def _chat_problem(_r, e):
+    return JSONResponse({"detail": str(e)}, status_code=409)
+
+
+@app.exception_handler(chat.Refused)
+async def _chat_refused(_r, _e):
+    return JSONResponse({"detail": "Pedido recusado."}, status_code=403)
 
 
 @app.exception_handler(am.Conflict)
@@ -417,6 +467,15 @@ def api_voice_natural():
     return voice_service.snapshot()
 
 
+@app.post("/api/voice/download/{what}")
+def api_voice_download(what: str):
+    """The precise model, or what the video card needs."""
+    if what not in voice_models.PACKS:
+        raise HTTPException(404, "Esse download não existe")
+    voice_service.download(what)
+    return voice_service.snapshot()
+
+
 @app.post("/api/voice/sample")
 def api_voice_sample():
     voice_service.sample()
@@ -587,6 +646,11 @@ def api_finance_add(body: FinanceAsset):
     return fb.add(body.codigo)
 
 
+@app.put("/api/finance/assets/{code}")
+def api_finance_quantity(code: str, body: FinanceQuantity):
+    return fb.set_quantity(code, body.quantidade)
+
+
 @app.delete("/api/finance/assets/{code}")
 def api_finance_remove(code: str):
     return fb.remove(code)
@@ -595,6 +659,114 @@ def api_finance_remove(code: str):
 @app.post("/api/finance/refresh")
 def api_finance_refresh():
     return fb.refresh()
+
+
+# ─── Conversa ────────────────────────────────────────────────────────────────
+
+def chat_here(request: Request):
+    """Only our own page, and only with the module. Unlike the others, not even reading is open."""
+    origin = request.headers.get("origin")
+    if request.headers.get("sec-fetch-site") == "cross-site" or (origin and origin not in ALLOWED_ORIGINS):
+        raise HTTPException(403, "Pedido de outro site recusado.")
+    if not modules.folder("conversa"):
+        raise HTTPException(404, "Instale o módulo Conversa.")
+
+
+chat_routes = APIRouter(prefix="/api/chat", dependencies=[Depends(chat_here)])
+
+
+@chat_routes.get("")
+def api_chat():
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/send")
+def api_chat_send(body: ChatSend):
+    chat_service.send(body.text)
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/dictate")
+def api_chat_dictate():
+    voice_service.dictate(chat_service.hear, chat_service.keep)
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/call")
+def api_chat_call():
+    chat_service.call()
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/interrupt")
+def api_chat_interrupt():
+    chat_service.interrupt()
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/hang-up")
+def api_chat_hang_up():
+    chat_service.hang_up()
+    return chat_service.snapshot()
+
+
+@chat_routes.get("/computer")
+def api_chat_computer():
+    """For the bridge: what the AI may know about this PC."""
+    return computer.read()
+
+
+@chat_routes.post("/stop")
+def api_chat_stop():
+    voice_service.cancel()
+    chat_service.stop()
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/new")
+def api_chat_new():
+    voice_service.cancel()  # it may be reading an answer aloud
+    chat_service.new()
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/check")
+def api_chat_check(body: ChatCheck = ChatCheck()):
+    chat_service.check(forgive=body.forgive)
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/login")
+def api_chat_login(body: ChatLogin):
+    chat_service.login(body.provider)
+    return chat_service.snapshot()
+
+
+@chat_routes.put("/config")
+def api_chat_config(body: ChatConfig):
+    chat_service.configure(**body.model_dump(exclude_none=True))
+    return chat_service.snapshot()
+
+
+@chat_routes.post("/ask")
+def api_chat_ask(body: ChatAsk, request: Request):
+    """From the bridge, never from the page: waits for the person's click."""
+    return chat_service.ask(request.headers.get("x-chat-token", ""), body.tool, body.input)
+
+
+@chat_routes.post("/order")
+def api_chat_order(body: ChatOrder, request: Request):
+    """From the bridge, never from the page."""
+    return chat_service.order(request.headers.get("x-chat-token", ""), body.text)
+
+
+@chat_routes.post("/ask/{ask_id}")
+def api_chat_answer(ask_id: str, body: ChatAnswer):
+    chat_service.answer(ask_id, body.allow)
+    return chat_service.snapshot()
+
+
+app.include_router(chat_routes)
 
 
 # ─── Terminals ────────────────────────────────────────────────────────────────
@@ -778,6 +950,8 @@ async def websocket_endpoint(ws: WebSocket):
         agents = await asyncio.to_thread(am.list_agents)
         await ws.send_json({"type": "agents_update", "agents": agents})
         await ws.send_json({"type": "voice", **await asyncio.to_thread(voice_service.snapshot)})
+        if await asyncio.to_thread(modules.folder, "conversa"):
+            await ws.send_json({"type": "chat", **await asyncio.to_thread(chat_service.snapshot)})
         while True:
             msg = json.loads(await ws.receive_text())
             if msg.get("type") == "ping":
@@ -878,4 +1052,4 @@ async def serve_spa(path: str):
 
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host=HOST, port=PORT, reload=False)
+    uvicorn.run("main:app", host=HOST, port=PORT, reload=False, timeout_graceful_shutdown=5)

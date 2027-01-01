@@ -4,12 +4,12 @@ import { cardHTML, removeText, sizeText } from '../static/js/modules-page.js';
 import { LEVELS, fitLevel } from '../static/js/topbar.js';
 
 const base = { id: 'financas', name: 'Finanças', about: 'Preços <b>', route: '#/financas', version: '1.0.0', size: 25348,
-  state: 'missing', step: '', percent: null, error: null, agent_id: null, own: false, update: false };
+  state: 'missing', step: '', percent: null, error: null, agent_id: null, installed: false, own: false, update: false };
 const buttons = html => [...html.matchAll(/data-(install|remove|open)\b/g)].map(m => m[1]);
 
 test('a card offers only what makes sense', () => {
   assert.deepEqual(buttons(cardHTML(base)), ['install']);
-  const ready = { ...base, state: 'ready', agent_id: 'a', own: true };
+  const ready = { ...base, state: 'ready', agent_id: 'a', installed: true, own: true };
   assert.deepEqual(buttons(cardHTML(ready)), ['open', 'remove']);
   const old = cardHTML({ ...ready, update: true });
   assert.deepEqual(buttons(old), ['open', 'install', 'remove']);
@@ -30,8 +30,9 @@ test('small sizes are not shown as zero', () => {
 });
 
 test('removing says what is kept', () => {
-  assert.match(removeText({ ...base, own: true }), /fica guardado/);
-  assert.match(removeText({ ...base, own: false }), /pasta do agente não é apagada/);
+  assert.match(removeText({ ...base, agent_id: 'a', own: true }), /fica guardado/);
+  assert.match(removeText({ ...base, agent_id: 'a', own: false }), /pasta do agente não é apagada/);
+  assert.equal(removeText({ ...base, name: 'Conversa', installed: true, own: true }), 'A aba Conversa some. As pastas que você escolheu ficam guardadas.');
 });
 
 test('the top bar tightens only as much as needed', () => {

@@ -60,13 +60,7 @@ def fakes(tmp_path, monkeypatch):
         (d / "Lib" / "config.json").write_text("{}")  # libraries may have files with these names
         return d
 
-    def model():
-        d = tmp_path / "pronto" / "voz-small"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "config.json").write_text("{}")
-        return d
     monkeypatch.setattr(k, "python_incluido", python)
-    monkeypatch.setattr(k, "modelo_de_voz", model)
     monkeypatch.setattr(k, "iniciador", lambda fonte, versao, exe: exe.write_bytes(b"MZ"))
     monkeypatch.setattr(k, "licencas", lambda python, destino: destino.mkdir())
     monkeypatch.setattr(k, "compilar", lambda python, raiz, *pastas: None)
@@ -87,7 +81,7 @@ def test_only_what_is_in_git_and_no_tests(tmp_path, panel, mail):
     assert files(out) == {
         "PROGRAMA", "AgentsDashboard.exe", "backend/main.py", "backend/version.py", "frontend/index.html", "desktop/programa.py",
         "desktop/icones/AgentsDashboard.ico", "email-agent/email_agent.py", "email-agent/emailcore/view.py",
-        "python/python.exe", "python/Lib/config.json", "models/voz-small/config.json"}
+        "python/python.exe", "python/Lib/config.json"}
     assert (out / "backend" / "main.py").read_text() == "a = 1\n"
 
 
@@ -380,10 +374,27 @@ def test_installer_puts_aside_everything_that_is_replaced(tmp_path, panel, mail)
     iss = (ROOT / "installer" / "programa.iss").read_text("utf-8-sig")
     listed = set(re.search(r"PARTES = '([^']+)'", iss).group(1).split("|"))
     top = {p.name for p in k.montar(tmp_path / "saida", panel, mail).iterdir()}
-    assert top | {"licencas", "PROVA"} == listed
+    assert top | {"licencas", "PROVA", "models"} == listed  # models/ came with the versions until 2.5
+
+
+def test_an_update_keeps_the_voice_that_came_with_the_old_version():
+    """Until 2.5 the model was inside the program. It is moved, not thrown away: nobody downloads it again."""
+    iss = (ROOT / "installer" / "programa.iss").read_text("utf-8-sig")
+    step = iss[iss.index("procedure CurStepChanged"):iss.index("procedure DeinitializeSetup")]
+    assert step.index("models\\voz-small") < step.index("lixo")
+    assert "\\voz-leve" in step and "{#Id}\\voz-leve" in iss[iss.index("[UninstallDelete]"):iss.index("[Code]")]
 
 
 def test_launcher_has_the_version(installed):
     out = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-Item -LiteralPath $env:ALVO).VersionInfo | % { $_.ProductName + '|' + $_.FileVersion }"],
                          env={**os.environ, "ALVO": str(installed)}, capture_output=True, text=True, timeout=30).stdout
     assert out.strip() == "Agents Dashboard|2.1.0.0"
+
+
+def test_every_way_of_opening_the_proof_uses_its_own_port():
+    """Without it the proof's icon would open the real program."""
+    iss = (ROOT / "installer" / "programa.iss").read_text("utf-8-sig")
+    ways = [line for line in iss.splitlines() if "{app}\\{#Exe}" in line and re.match(r"(Name|Root|Filename): ", line) and "DefaultIcon" not in line]
+    assert len(ways) == 5
+    for line in ways:
+        assert "{#Porta}" in line, line

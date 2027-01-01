@@ -76,7 +76,8 @@ def get_view() -> Dict:
         agent_id, core, folder = _open()
     except NotConfigured:
         return {"agent_id": None}
-    return {"agent_id": agent_id, **core.view.build(folder)}
+    # an installed module 1.0 has no quantities: the page asks to update it
+    return {"agent_id": agent_id, "cotas": hasattr(core.config, "set_quantity"), **core.view.build(folder)}
 
 
 def add(code: str) -> Dict:
@@ -87,6 +88,18 @@ def add(code: str) -> Dict:
         raise am.Invalid(str(e)) from None
     except core.sources.Offline as e:
         raise Unavailable(str(e)) from None
+    return get_view()
+
+
+def set_quantity(code: str, amount: int) -> Dict:
+    _, core, folder = _open()
+    if not hasattr(core.config, "set_quantity"):
+        raise am.Conflict("Atualize o módulo Finanças, na aba Módulos, para informar as cotas.")
+    try:
+        if not core.config.set_quantity(code, amount, folder):
+            raise am.NotFound(f"{code} não está na lista.")
+    except core.config.ConfigError as e:
+        raise am.Invalid(str(e)) from None
     return get_view()
 
 

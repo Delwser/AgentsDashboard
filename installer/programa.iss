@@ -62,15 +62,15 @@ Source: "{#Pasta}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs i
 Source: "{#WebView2}"; DestDir: "{tmp}"; DestName: "webview2.exe"; Flags: deleteafterinstall; Check: FaltaWebView2
 
 [Icons]
-Name: "{autoprograms}\{#Nome}"; Filename: "{app}\{#Exe}"; AppUserModelID: "{#Id}"
-Name: "{autodesktop}\{#Nome}"; Filename: "{app}\{#Exe}"; AppUserModelID: "{#Id}"; Tasks: atalho; Check: QuerAtalho
+Name: "{autoprograms}\{#Nome}"; Filename: "{app}\{#Exe}"; Parameters: "{#Porta}"; AppUserModelID: "{#Id}"
+Name: "{autodesktop}\{#Nome}"; Filename: "{app}\{#Exe}"; Parameters: "{#Porta}"; AppUserModelID: "{#Id}"; Tasks: atalho; Check: QuerAtalho
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\{#Protocolo}"; ValueType: string; ValueData: "URL:{#Nome}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\{#Protocolo}"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\{#Protocolo}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#Exe},0"
-Root: HKCU; Subkey: "Software\Classes\{#Protocolo}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}"" ""%1"""
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#Id}"; ValueData: """{app}\{#Exe}"" --relogio"; Tasks: iniciar
+Root: HKCU; Subkey: "Software\Classes\{#Protocolo}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}"" {#Porta}""%1"""
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#Id}"; ValueData: """{app}\{#Exe}"" {#Porta}--relogio"; Tasks: iniciar
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#Id}"; Flags: deletevalue; Tasks: not iniciar
 
 [Run]
@@ -78,8 +78,11 @@ Filename: "{tmp}\webview2.exe"; Parameters: "/silent /install"; StatusMsg: "Inst
 Filename: "{app}\{#Exe}"; Parameters: "{#Porta}"; Description: "Abrir o {#Nome}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; as vozes naturais ocupam 400 MB e podem ser baixadas de novo: não são dados da pessoa
+; as vozes são grandes e podem ser baixadas de novo: não são dados da pessoa
 Type: filesandordirs; Name: "{localappdata}\{#Id}\voz-natural"
+Type: filesandordirs; Name: "{localappdata}\{#Id}\voz-leve"
+Type: filesandordirs; Name: "{localappdata}\{#Id}\voz-precisa"
+Type: filesandordirs; Name: "{localappdata}\{#Id}\voz-placa"
 Type: filesandordirs; Name: "{app}\anterior"
 Type: filesandordirs; Name: "{app}\lixo"
 Type: filesandordirs; Name: "{app}\python"
@@ -240,6 +243,11 @@ begin
   SaveStringToFile(ExpandConstant('{app}\PROVA'), '', False);
 #endif
   Instalou := True;
+  { until 2.5 the voice model came inside the program; now it is downloaded and stays with the person's data }
+  if DirExists(App + '\anterior\models\voz-small') and not DirExists(ExpandConstant('{localappdata}\{#Id}\voz-leve')) then begin
+    ForceDirectories(ExpandConstant('{localappdata}\{#Id}'));
+    Mover(App + '\anterior\models\voz-small', ExpandConstant('{localappdata}\{#Id}\voz-leve'));
+  end;
   { renamed first: half of an anterior/ must never be taken for a version to go back to }
   if DirExists(App + '\anterior') and Mover(App + '\anterior', App + '\lixo') then DelTree(App + '\lixo', True, True, True);
 end;

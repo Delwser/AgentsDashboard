@@ -20,17 +20,19 @@ from typing import Callable, Dict, List, Optional, Sequence
 import agent_manager as am
 import paths
 import voice_config
+import voice_models
 import voice_natural
 import voice_routines
 import voice_tasks
 from voice_actions import Actions, Problem, Reply
-from voice_commands import QUIT, Order, interpret, wants_yes
+from voice_commands import QUIT, Order, asked_for, interpret, pieces, wants_yes
 from voice_reports import names
-from voice_text import FILLER, Intent, VoiceAgent, hints, is_yes, norm, pick, refuses
+from voice_text import FILLER, Intent, VoiceAgent, _after_name, hints, is_yes, norm, pick, refuses
 
-MODEL_FILE = paths.MODELS / "voz-small" / "model.bin"
 LIBRARIES = ("faster_whisper", "sounddevice", "winrt")
 BUTTON_S = 8          # to start speaking after the click
+CALL_S = 120          # of silence end a call
+CALL_PAUSE_S = 1.5    # of silence end a turn of it
 ANSWER_S = 6          # to answer a question, or to give the order after the name
 CHECK_S = 1.5         # the agent must survive this long before we say it is running
 RESTART_S = (2, 4, 8)
@@ -39,26 +41,34 @@ HISTORY = 20
 ALERT_S = 600         # the same agent failing over and over is told once in this long
 PENDING = 5           # things to say later, at most
 NO_LIBS = 3           # exit code of voice_worker.py
-_installed = False
+NO_CARD = "A placa de vídeo não deu certo. Por enquanto, quem ouve é o modelo leve, no processador."
+TO_AI = "Enviado para a IA"
+ACTS = ("start_all", "start_all_advanced", "stop_all", "stop", "restart", "task_create", "task_change", "task_done", "task_snooze")
+_libraries = False
 
 
 class Unavailable(Exception):
     """The voice can't be used right now; the message says why."""
 
 
+def libraries() -> bool:
+    """They come with the program; in the browser mode, with instalar_voz.bat."""
+    global _libraries
+    if not _libraries:
+        importlib.invalidate_caches()  # they may have been installed with the dashboard open
+        _libraries = all(importlib.util.find_spec(m) for m in LIBRARIES)
+    return _libraries
+
+
 def installed() -> bool:
-    global _installed
-    if not _installed:
-        importlib.invalidate_caches()  # it may have been installed with the dashboard open
-        _installed = MODEL_FILE.exists() and all(importlib.util.find_spec(m) for m in LIBRARIES)
-    return _installed
+    return voice_models.LEVE.ready() and libraries()
 
 
 class WorkerProcess:
-    def __init__(self, on_event: Callable, on_exit: Callable):
+    def __init__(self, on_event: Callable, on_exit: Callable, choice: voice_models.Choice):
         self._lock = threading.Lock()
         self._proc = subprocess.Popen(
-            [paths.PYTHON, str(paths.ROOT / "backend" / "voice_worker.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [paths.PYTHON, str(paths.ROOT / "backend" / "voice_worker.py"), *choice], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
         threading.Thread(target=self._read, args=(on_event, on_exit), daemon=True, name="voice-reader").start()
@@ -125,6 +135,16 @@ class VoiceService:
         self._testing = False
         self._test: Optional[Dict] = None
         self._question = None               # ("choose", [agents]) | ("confirm", agent) | ("reply", Reply)
+        self._dictation: Optional[tuple] = None  # (who gets the text, what was said so far, who gets it if it breaks,
+                                                 #  who is told that nothing was heard)
+        self._ask_ai: Callable[[str], None] = lambda text: None
+        self._hush_ai: Callable[[], None] = lambda: None
+        self._has_ai: Callable[[], bool] = lambda: False
+        self._choice = voice_models.LIGHT   # what the process was opened with
+        self._no_card = False               # the card failed: the light model, until the choice changes
+        self._using: Optional[Dict] = None  # what it says it opened
+        self.in_call = False                # the Conversa page is in a call: nothing becomes an order
+        self._then: Optional[Dict] = None   # the order to listen, once everything has been spoken
         self._starting = False              # an order is being carried out
         self._pending: deque = deque(maxlen=PENDING)  # replies waiting for the conversation to end
         self._last = ""                     # what "repete" repeats
@@ -144,6 +164,13 @@ class VoiceService:
             self._started = False
             self._close()
 
+    def link(self, ask: Callable[[str], None], hush: Callable[[], None], there: Callable[[], bool]) -> None:
+        """The AI of the Conversa page. `there`: the module is installed."""
+        self._ask_ai, self._hush_ai, self._has_ai = ask, hush, there
+
+    def _brain(self, cfg: Dict) -> str:
+        return cfg["brain"] if self._has_ai() else "local"
+
     def refresh(self) -> None:
         """Settings or agents changed: match the process to them."""
         with self._lock:
@@ -153,22 +180,30 @@ class VoiceService:
             if not cfg["enabled"] or not installed():
                 self._close()
             else:
+                choice = voice_models.chosen(cfg["model"], cfg["device"])
+                if choice != self._choice:
+                    self._choice, self._no_card = choice, False
+                    self._close()
                 if self._worker is None and not self._restarting and not self._dead:
                     self._open()
                 self._send_config(cfg)
             self._changed()
 
-    def listen(self, test: bool = False) -> None:
+    def _need_microphone(self) -> None:
         if not installed():
-            raise Unavailable("A voz ainda não foi instalada. Rode o instalar_voz.bat")
+            raise Unavailable("Falta baixar a voz. O botão está na página Voz" if libraries()
+                              else "A voz ainda não foi instalada. Rode o instalar_voz.bat")
+        if not voice_config.load()["enabled"]:
+            raise Unavailable("Ligue a voz na página Voz")
+        if self._worker is None and self._dead:
+            raise Unavailable((self._error or {}).get("msg", "A voz não está funcionando"))
+        if self._ready_at is None:
+            raise Unavailable("A voz ainda está carregando")
+
+    def listen(self, test: bool = False) -> None:
         with self._lock:
-            if not voice_config.load()["enabled"]:
-                raise Unavailable("Ligue a voz na página Voz")
-            if self._worker is None and self._dead:
-                raise Unavailable((self._error or {}).get("msg", "A voz não está funcionando"))
-            if self._ready_at is None:
-                raise Unavailable("A voz ainda está carregando")
-            if self.expecting or self._starting or self._state in ("hearing", "thinking", "speaking"):
+            self._need_microphone()
+            if self.in_call or self.expecting or self._starting or self._state in ("hearing", "thinking", "speaking"):
                 return
             self._question, self._testing = None, test
             if test:
@@ -176,8 +211,89 @@ class VoiceService:
             self._listen(BUTTON_S)
             self._changed()
 
+    def dictate(self, done: Callable[[str], None], broke: Callable[[str], None] = lambda text: None) -> None:
+        """Hears until a pause and gives the whole text to `done`, or to `broke` what was heard before a failure.
+        Never an order, and not kept here."""
+        with self._lock:
+            self._need_microphone()
+            if self.in_call or self.expecting or self._starting:
+                return
+            if self._state == "speaking":
+                self.cancel()
+            self._forget()
+            self.expecting, self._dictation = True, (done, [], broke, lambda spoke: None)
+            self._worker.send({"cmd": "listen", "seconds": BUTTON_S, "beep": True, "long": True, "hints": False})
+            self._changed()
+
+    def hear_call(self, done: Callable[[str], None], broke: Callable[[str], None], gone: Callable[[bool], None], beep: bool) -> None:
+        """One turn of a call: hears as soon as everything has been spoken. `gone`: nothing came; True if it was
+        the speech that was hushed."""
+        with self._lock:
+            self._need_microphone()
+            self._forget()
+            self.in_call, self._dictation = True, (done, [], broke, gone)
+            self._then = {"cmd": "listen", "seconds": CALL_S, "beep": beep, "long": True, "pause": CALL_PAUSE_S, "most": CALL_S + 120, "hints": False}
+            self._flush()
+            self._changed()
+
+    def hear_answer(self, done: Callable[[str], None]) -> None:
+        """What the person says to a question of the AI, as soon as it has been spoken."""
+        with self._lock:
+            self._need_microphone()
+            self._forget()
+            self._dictation = (done, [], lambda text: None, lambda spoke: None)
+            self._then = {"cmd": "listen", "seconds": ANSWER_S, "beep": True, "long": True, "pause": CALL_PAUSE_S}
+            self._flush()
+
+    def order(self, text: str, said: Sequence[str]) -> str:
+        """Something the AI wants the dashboard to do, in words; `said`: the person's last messages. Runs in the
+        caller's thread, and tells how it went."""
+        cfg = voice_config.load()
+        agents = self._agents(cfg)
+        order = interpret(text, cfg["name"], agents, True)
+        intent, yes = order.intent, bool(said) and is_yes(said[-1])
+        starts = order.id == "intent" and intent.kind in ("start", "ask")
+        agent = intent.agents[0] if starts else next((a for a in agents if a.id == order.arg), None)
+        if not starts and (order.id in ("intent", "repeat", "help", "why") or not order.sure):
+            raise Problem("O painel não conhece esse pedido. Use, por exemplo: iniciar, parar ou reiniciar e o nome do agente; "
+                          "abrir a aba tarefas; criar tarefa pagar a luz amanhã às 15h")
+        if (starts or order.id in ACTS) and not asked_for("start" if starts else order.id, agent, said):
+            raise Problem("A pessoa não pediu isso nas últimas mensagens. Pergunte a ela antes")
+        if starts:
+            if cfg["agents"].get(agent.id, {}).get("confirm") and not yes:
+                raise Problem(f"Precisa de confirmação. Pergunte à pessoa: Iniciar {agent.name}, confirma?")
+            reply = self.actions.start_one(agent)
+            reply = reply if isinstance(reply, Reply) else Reply(reply)
+        else:
+            reply = self.actions.do(order)
+            if order.id in ACTS and reply.answer:
+                if not yes:
+                    raise Problem(f"Precisa de confirmação. Pergunte à pessoa: {reply.text}")
+                reply = reply.answer(said[-1]) or reply
+        self._agents_changed()
+        return reply.text
+
+    def end_call(self, over: bool = True) -> None:
+        """Silence, without telling the call. `over` = False: it goes on in a moment."""
+        with self._lock:
+            self.in_call = not over
+            self._dictation = None
+            self.cancel()
+
+    def speak(self, text: str) -> bool:
+        """Says it when nobody is talking. False if the voice is off."""
+        with self._lock:
+            if not self._worker or self._ready_at is None:
+                return False
+            if self._pending and self._pending[-1][1] is None:  # more of the same answer: in one go, without pauses
+                text = f"{self._pending.pop()[0].text} {text}"
+            self._pending.append((Reply(text), None))
+            self._flush()
+            return True
+
     def cancel(self) -> None:
         with self._lock:
+            self._gone(self._state == "speaking" or self._then is not None)
             self._forget()
             self._pending.clear()
             if self._worker:
@@ -195,6 +311,9 @@ class VoiceService:
             voice_config.update(voice=voice_natural.VOICES[0].name)  # who asked for it wants to hear it
             self.refresh()
         voice_natural.install(self._changed, done)
+
+    def download(self, what: str) -> None:
+        voice_models.PACKS[what].install(self._changed, self.refresh)
 
     def set_routines(self, value) -> None:
         with self._lock:
@@ -219,7 +338,7 @@ class VoiceService:
         with self._lock:
             cfg = voice_config.load()
             self._tell_failures(cfg, now)
-            if not self._free():
+            if self.in_call or not self._free():
                 return
             due = voice_routines.due(cfg["routines"], cfg["ran"], now)
             if due:
@@ -260,7 +379,7 @@ class VoiceService:
     def _announce(self, reply: Reply) -> None:
         with self._lock:
             if self._worker and reply.text:
-                self._pending.append(reply)
+                self._pending.append((reply, ""))
                 self._flush()
 
     def _free(self) -> bool:
@@ -270,7 +389,10 @@ class VoiceService:
 
     def _flush(self) -> None:
         if self._pending and self._free():
-            self._tell(self._pending.popleft(), "")
+            self._tell(*self._pending.popleft())
+        if self._then and not self._pending and self._free():
+            order, self._then, self.expecting = self._then, None, True
+            self._worker.send(order)  # the process does one thing at a time: after what it was just told to say
 
     def snapshot(self) -> Dict:
         cfg = voice_config.load()
@@ -282,8 +404,11 @@ class VoiceService:
             voices = list(self._voices)
             if voice_natural.ready() and (voices or self._ready_at is not None):
                 voices = [v.name for v in voice_natural.VOICES] + voices
-            return {**cfg, "installed": installed(), "state": state, "error": self._error, "mics": list(self._mics),
-                    "voices": voices, "natural": voice_natural.state(), "history": list(self._history), "test": self._test}
+            return {**cfg, "installed": installed(), "libraries": libraries(), "can_think": self._has_ai(), "state": state, "error": self._error, "mics": list(self._mics),
+                    "voices": voices, "natural": voice_natural.state(),
+                    "card": voice_models.card(), "packs": {k: p.state() for k, p in voice_models.PACKS.items()},
+                    "using": self._using, "model_problem": NO_CARD if self._no_card else "",
+                    "dictating": self._dictation is not None, "history": list(self._history), "test": self._test}
 
     # ── process ──
     def _open(self) -> None:
@@ -291,7 +416,8 @@ class VoiceService:
         run = self._run
         self._state, self._ready_at = "loading", None
         try:
-            self._worker = self._factory(lambda ev: self.on_event(ev, run), lambda code: self._on_exit(code, run))
+            self._worker = self._factory(lambda ev: self.on_event(ev, run), lambda code: self._on_exit(code, run),
+                                         voice_models.LIGHT if self._no_card else self._choice)
         except OSError as e:
             self._worker, self._dead, self._state = None, True, "off"
             self._error = {"code": "worker", "msg": f"Não consegui abrir a voz ({type(e).__name__})"}
@@ -300,13 +426,16 @@ class VoiceService:
         self._run += 1
         if self._worker:
             self._worker.stop()
-        self._worker, self._ready_at, self._state, self._error = None, None, "off", None
+        self._worker, self._ready_at, self._state, self._error, self._using = None, None, "off", None, None
         self._failures, self._restarting, self._dead = 0, False, False
         self._pending.clear()
+        self._gone(False)
         self._forget()
+        self.in_call = False
 
     def _forget(self) -> None:
-        self.expecting, self._testing, self._question = False, False, None
+        self.expecting, self._testing, self._question, self._dictation = False, False, None, None
+        self._then = None
 
     def _send_config(self, cfg: Dict) -> None:
         if self._worker:
@@ -319,7 +448,10 @@ class VoiceService:
                 return  # we closed it
             if self._ready_at and time.monotonic() - self._ready_at >= STABLE_S:
                 self._failures = 0
+            if self._ready_at is None and self._choice.device == "gpu":
+                self._no_card = True  # it died opening the card, without a word
             self._worker, self._ready_at = None, None
+            self._deliver(broke=True)
             self._forget()
             if code == NO_LIBS or self._failures >= len(RESTART_S):
                 self._dead, self._state = True, "off"
@@ -351,6 +483,8 @@ class VoiceService:
             if kind == "ready":
                 self._mics, self._voices = ev.get("mics", []), ev.get("voices", [])
                 self._ready_at, self._error = time.monotonic(), None
+                self._using = {"model": ev.get("model", self._choice.model), "device": ev.get("device", self._choice.device)}
+                self._no_card = self._no_card or self._using["device"] != self._choice.device
                 if self._state == "loading":
                     self._state = "idle"
             elif kind == "state":
@@ -360,18 +494,44 @@ class VoiceService:
             elif kind == "silence":
                 if self._testing:
                     self._test = {"text": "", "kind": "silence", "agents": []}
+                self._deliver()
                 self._forget()
             elif kind == "error":
                 self._error = {"code": ev.get("code", ""), "msg": ev.get("msg", "")}
                 if self._error["code"] == "mic":
+                    self._deliver(broke=True)
                     self._forget()
             self._changed()
             if kind in ("ready", "state"):
                 self._flush()
 
+    def _deliver(self, broke: bool = False) -> None:
+        if not self._dictation:
+            return
+        done, parts, failed, _gone = self._dictation
+        text = " ".join(p.strip() for p in parts if p.strip())
+        if text:
+            threading.Thread(target=failed if broke else done, args=(text,), daemon=True, name="voice-dictation").start()
+        else:
+            self._gone(False)
+
+    def _gone(self, spoke: bool) -> None:
+        if self._dictation:
+            threading.Thread(target=self._dictation[3], args=(spoke,), daemon=True, name="voice-dictation").start()
+
     def _on_text(self, text: str, direct: bool) -> None:
-        if direct != self.expecting or self._starting:
+        if direct != self.expecting or self._starting or self.in_call and not direct:
             return  # answer to something already cancelled, or talk caught in the middle of a conversation
+        if self._dictation:
+            self._dictation[1].append(text)
+            return
+        self._understand(text, direct)
+
+    def _said(self, text: str) -> None:
+        with self._lock:
+            self._understand(text, True)
+
+    def _understand(self, text: str, direct: bool) -> None:
         testing, question = self._testing, self._question
         self._forget()
         cfg = voice_config.load()
@@ -380,6 +540,22 @@ class VoiceService:
             return
         order = interpret(text, cfg["name"], self._agents(cfg), direct, voice_routines.spoken(cfg["routines"]))
         intent = order.intent
+        brain = self._brain(cfg)
+        if brain != "local" and intent.kind not in ("ignore", "called") and order.id != "routine":
+            words, rest = norm(text), _after_name(norm(text), cfg["name"])
+            left = words if rest is None else rest
+            if not testing and left and all(w in QUIT or w in FILLER for w in left):
+                self.cancel()
+                threading.Thread(target=self._hush_ai, daemon=True, name="voice-ai").start()
+                return
+            if brain == "nuvem" or not order.sure or order.id == "intent" and intent.kind in ("unclear", "unknown"):
+                if testing:
+                    self._test = {"text": text, "kind": "cloud", "agents": []}
+                else:
+                    self._note(text, TO_AI)
+                    threading.Thread(target=self._ask_ai, args=(pieces(text, len(words) - len(left)),), daemon=True, name="voice-ai").start()
+                self._changed()
+                return
         if testing:
             self._test = {"text": text, "kind": intent.kind, "agents": [a.name for a in intent.agents]}
             if order.id != "intent":
@@ -501,10 +677,13 @@ class VoiceService:
 
     # ── talking ──
     def _listen(self, seconds: float) -> None:
-        self.expecting = True
-        self._worker.send({"cmd": "listen", "seconds": seconds, "beep": True})
+        self.expecting, order = True, {"cmd": "listen", "seconds": seconds, "beep": True}
+        if not self._testing and self._brain(voice_config.load()) != "local":  # what is said to the AI may have pauses
+            self._dictation = (self._said, [], lambda text: None, lambda spoke: None)
+            order.update(long=True, pause=CALL_PAUSE_S)
+        self._worker.send(order)
 
-    def _tell(self, reply: Reply, heard: str) -> None:
+    def _tell(self, reply: Reply, heard: Optional[str]) -> None:
         if not reply.text:
             self._changed()  # the answer comes by itself in a moment
         elif reply.answer:
@@ -512,17 +691,20 @@ class VoiceService:
         else:
             self._say(reply.text, heard)
 
-    def _ask(self, text: str, question, heard: str) -> None:
+    def _ask(self, text: str, question, heard: Optional[str]) -> None:
         self._say(text, heard, listen=ANSWER_S)
         self._question = question
 
     def _say(self, text: str, heard: Optional[str] = None, listen: int = 0) -> None:
         self._question, self.expecting, self._last = None, bool(listen and self._worker), text
         if heard is not None:
-            self._history.appendleft({"at": time.strftime("%H:%M"), "heard": heard, "did": text})
+            self._note(heard, text)
         if self._worker:
             self._worker.send({"cmd": "say", "text": text, "listen": listen})
         self._changed()
+
+    def _note(self, heard: str, did: str) -> None:
+        self._history.appendleft({"at": time.strftime("%H:%M"), "heard": heard, "did": did})
 
     def _changed(self) -> None:
         self._show(self.snapshot())

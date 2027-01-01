@@ -17,7 +17,7 @@ sys.path.insert(0, str(DASHBOARD / "backend"))
 
 # Files that hold personal data. They are git-ignored, but if one is ever committed by
 # mistake the export refuses instead of shipping it.
-PERSONAL = re.compile(r"(^|/)(agents|tasks|commands|email|gcal|office|voice|accounts|filtros|config)\.json$"
+PERSONAL = re.compile(r"(^|/)(agents|tasks|commands|email|gcal|office|voice|conversa|accounts|filtros|config)\.json$"
                       r"|(^|/)google_[^/]*\.json$|(^|/)perfil\.txt$|(^|/)dados/|(^|/)venv/"
                       r"|\.log$|\.bad$")
 

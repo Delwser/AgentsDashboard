@@ -6,17 +6,17 @@ import { installs } from './install-popup.js';
 import { toast } from './toast.js';
 import { esc } from './util.js';
 
-const ICONS = { financas: 'chart' };
+const ICONS = { financas: 'chart', conversa: 'chat' };
 const popupId = id => `module:${id}`;
 
 export const sizeText = bytes => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${Math.round(bytes / 1e6)} MB`);
 
-export const removeText = m => (m.own
+export const removeText = m => (!m.agent_id ? `A aba ${m.name} some. As pastas que você escolheu ficam guardadas.` : m.own
   ? `O agente ${m.name} sai da lista, e a aba some. O que você cadastrou nele fica guardado, para o caso de instalar de novo.`
   : `O agente ${m.name} sai da lista, e a aba some. A pasta do agente não é apagada.`);
 
 export function cardHTML(m) {
-  const installed = !!m.agent_id;
+  const { installed } = m;
   const busy = m.state === 'downloading';
   const button = (action, cls, ic, text) => `<button type="button" class="btn ${cls}" data-${action}="${esc(m.id)}">${icon(ic, 14)} ${text}</button>`;
   const actions = [];
@@ -59,7 +59,7 @@ class Modules {
   show() {
     for (const m of this.list) {
       const tab = document.querySelector(`.nav-link[href="${m.route}"]`);
-      if (tab) tab.hidden = !m.agent_id;
+      if (tab) tab.hidden = !m.installed;
     }
     this.page?.draw(this.list);
   }

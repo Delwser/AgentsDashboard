@@ -5,6 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 
 BRT = timezone(timedelta(hours=-3))  # sem horário de verão desde 2019
 OPEN, CLOSE = time(10, 0), time(18, 30)
+RETRY = 10  # minutos, depois de uma busca que falhou
 
 
 def now() -> datetime:
@@ -26,7 +27,8 @@ def last_close(at: datetime) -> datetime:
 
 
 def due(at: datetime, last_ok: datetime | None, last_try: datetime | None, minutes: int) -> bool:
-    if last_try and at - last_try < timedelta(minutes=minutes):
+    failed = last_try and (last_ok is None or last_ok < last_try.replace(microsecond=0))
+    if last_try and at - last_try < timedelta(minutes=min(minutes, RETRY) if failed else minutes):
         return False
     return is_open(at) or last_ok is None or last_ok < last_close(at)
 

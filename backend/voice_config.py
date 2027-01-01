@@ -9,15 +9,17 @@ import threading
 from typing import Dict
 
 import paths
+import voice_models
 import voice_routines
 from voice_text import FILLER, OTHER_ORDERS, VERBS, norm
 
 VOICE_FILE = paths.DATA / "voice.json"
 DEFAULTS: Dict = {"enabled": False, "wake": False, "name": "Alan", "mic": "", "voice": "Daniel",
-                  "volume": 80, "agents": {}, "routines": voice_routines.DEFAULT,
+                  "volume": 80, "model": "leve", "device": "cpu", "brain": "local", "agents": {}, "routines": voice_routines.DEFAULT,
                   "alerts": {"failures": True, "tasks": True, "quiet_from": "22:00", "quiet_to": "07:00"},
                   "ran": {}}  # the day each routine last ran by itself
 MAX_NICK = 40
+BRAINS = ("local", "hibrido", "nuvem")  # who answers: only this PC, this PC and then the AI, or only the AI
 
 _lock = threading.RLock()
 
@@ -39,6 +41,10 @@ def _check(field: str, value):
     if field == "volume":
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
             raise Invalid("O volume vai de 0 a 100")
+        return value
+    if field in ("model", "device", "brain"):
+        if value not in {"model": voice_models.MODELS, "device": voice_models.DEVICES, "brain": BRAINS}[field]:
+            raise Invalid("Valor inválido")
         return value
     if field == "routines":
         try:

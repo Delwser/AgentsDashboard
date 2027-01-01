@@ -36,3 +36,14 @@ def test_stale():
     assert not stale(at(4, 10, 5), at(1, 18, 31), 5)                     # acabou de abrir
     assert stale(at(4, 20), at(4, 15), 5)
     assert not stale(at(10, 12), at(8, 18, 31), 5)
+
+
+def test_a_failure_does_not_wait_the_whole_hour():
+    noon = at(4, 12)
+    assert not due(noon, noon - timedelta(minutes=50), noon - timedelta(minutes=50), 60)
+    assert due(noon, noon - timedelta(minutes=60), noon - timedelta(minutes=60), 60)
+    assert due(noon, noon - timedelta(minutes=71), noon - timedelta(minutes=11), 60)      # a última tentativa falhou
+    assert not due(noon, noon - timedelta(minutes=69), noon - timedelta(minutes=9), 60)
+    assert due(noon, None, noon - timedelta(minutes=11), 60)
+    tried = at(4, 11, 40).replace(microsecond=900)                       # o que fica gravado não tem os milésimos
+    assert not due(noon, tried.replace(microsecond=0), tried, 60)

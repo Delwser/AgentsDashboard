@@ -55,13 +55,13 @@ def test_every_data_file_is_in_the_data_folder():
     import subprocess
     import sys
     code = ("import json,sys; sys.path.insert(0, sys.argv[1]);"
-            "import agent_manager as a, commands as c, tasks as t, office as o, voice_config as v, email_bridge as e, gcal_sync as g;"
+            "import agent_manager as a, commands as c, tasks as t, office as o, voice_config as v, email_bridge as e, gcal_sync as g, chat_config as h;"
             "print(json.dumps([str(x) for x in (a.AGENTS_FILE, c.COMMANDS_FILE, t.TASKS_FILE, o.OFFICE_FILE, v.VOICE_FILE,"
-            "e.CONFIG_FILE, g.CONFIG_FILE, g.TOKEN_FILE, g.CLIENT_FILE)]))")
+            "e.CONFIG_FILE, g.CONFIG_FILE, g.TOKEN_FILE, g.CLIENT_FILE, h.CONFIG_FILE)]))")
     out = subprocess.run([sys.executable, "-c", code, str(BACKEND)], capture_output=True, text=True, check=True).stdout
     files = [Path(f) for f in json.loads(out)]
     assert [f.name for f in files] == ["agents.json", "commands.json", "tasks.json", "office.json", "voice.json",
-                                       "email.json", "gcal.json", "google_token.json", "google_client.json"]
+                                       "email.json", "gcal.json", "google_token.json", "google_client.json", "conversa.json"]
     assert {f.parent for f in files} == {BACKEND}
 
 

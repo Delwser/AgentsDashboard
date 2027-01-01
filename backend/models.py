@@ -1,6 +1,6 @@
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator
 
 
 class AgentCreate(BaseModel):
@@ -105,6 +105,10 @@ class FinanceAsset(BaseModel):
     codigo: str = Field(min_length=1, max_length=20)
 
 
+class FinanceQuantity(BaseModel):
+    quantidade: int = Field(ge=0, le=1_000_000_000)
+
+
 class CommandUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
     command: Optional[str] = Field(default=None, min_length=1, max_length=20000)
@@ -185,6 +189,9 @@ class VoiceSettings(BaseModel):
     mic: Optional[str] = None
     voice: Optional[str] = None
     volume: Optional[int] = None
+    model: Optional[str] = None
+    device: Optional[str] = None
+    brain: Optional[str] = None
     alerts: Optional[Dict[str, Any]] = None
 
 
@@ -199,6 +206,41 @@ class VoiceAgentSettings(BaseModel):
 
 class VoiceListen(BaseModel):
     test: bool = False
+
+
+class ChatSend(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+
+
+class ChatLogin(BaseModel):
+    provider: str = Field(min_length=1, max_length=40)
+
+
+class ChatCheck(BaseModel):
+    forgive: bool = True
+
+
+class ChatConfig(BaseModel):
+    provider: Optional[str] = Field(default=None, max_length=40)
+    level: Optional[str] = Field(default=None, max_length=40)
+    folders: Optional[List[Annotated[str, StringConstraints(max_length=1000)]]] = Field(default=None, max_length=50)
+    speak: Optional[bool] = None
+    aloud: Optional[str] = Field(default=None, max_length=20)
+
+
+class ChatOrder(BaseModel):
+    """From the bridge: an order for the dashboard, in words."""
+    text: str = Field(min_length=1, max_length=500)
+
+
+class ChatAsk(BaseModel):
+    """From the bridge: what the AI wants to do."""
+    tool: str = Field(max_length=200)
+    input: Dict[str, Any]
+
+
+class ChatAnswer(BaseModel):
+    allow: bool
 
 
 class AppShow(BaseModel):

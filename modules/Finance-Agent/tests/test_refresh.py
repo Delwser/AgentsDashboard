@@ -89,7 +89,7 @@ def test_view_30_days_ends_in_the_b3_price(tmp_path):
     row = view.build(tmp_path, AT)["ativos"][0]
     assert row["historico"] == [8.96, 8.92, 8.88] and row["percentual_30d"] == -0.89
     assert row["mudanca"] == -0.04 and row["percentual"] == -0.45 and row["desatualizado"] is False
-    assert view.build(tmp_path, AT + timedelta(hours=1))["ativos"][0]["desatualizado"] is True
+    assert view.build(tmp_path, AT + timedelta(hours=2, minutes=2))["ativos"][0]["desatualizado"] is True
 
 
 def test_view_before_the_first_search_and_with_a_broken_file(tmp_path):
@@ -130,3 +130,39 @@ def test_include(tmp_path):
     with pytest.raises(config.ConfigError, match="Não há cotação"):
         r.include("XXXX11", tmp_path, AT, lambda c, old, at: r.fetch(c, old, at, says(None), says(None)))
     assert config.load(tmp_path).ativos == ["MXRF11", "PETR4"]
+
+
+PAID = YAHOO._replace(proventos=[["2025-12-01", 9.0], ["2026-11-03", 0.1], ["2026-12-01", 0.095]])
+
+
+def test_what_the_person_has(tmp_path):
+    (tmp_path / "ativos.json").write_text(json.dumps({"ativos": [
+        {"codigo": "MXRF11", "quantidade": 100}, {"codigo": "IVVB11", "quantidade": 2}, "PETR4"]}), "utf-8")
+    paid = {"MXRF11": PAID, "IVVB11": YAHOO, "PETR4": PAID}
+    r.refresh(tmp_path, at=AT, fetch=lambda c, old, at: r.fetch(c, old, at, says(B3), says(paid[c])))
+    v = view.build(tmp_path, AT)
+    row = {a["codigo"]: a for a in v["ativos"]}
+    m = row["MXRF11"]
+    assert (m["quantidade"], m["valor"], m["valor_dia"]) == (100, 888.0, -4.0)
+    assert (m["provento_cota"], m["provento_em"], m["provento"], m["provento_12m"]) == (0.095, "2026-12-01", 9.5, 19.5)
+    assert (row["IVVB11"]["provento"], row["IVVB11"]["provento_12m"], row["IVVB11"]["provento_em"]) == (0, 0, None)
+    assert (row["PETR4"]["valor"], row["PETR4"]["provento"], row["PETR4"]["provento_12m_cota"]) == (None, None, 0.195)
+    assert v["total"] == {"valor": 905.76, "valor_dia": -4.08, "provento": 9.5, "provento_12m": 19.5,
+                          "ativos": 2, "sem_quantidade": 1, "sem_preco": 0, "sem_proventos": 0}
+
+
+def test_no_quantity_no_total(tmp_path):
+    set_list(tmp_path, "MXRF11")
+    assert view.build(tmp_path, AT)["total"] is None
+
+
+def test_what_is_not_known_is_told(tmp_path):
+    (tmp_path / "ativos.json").write_text('{"ativos": [{"codigo": "MXRF11", "quantidade": 100}]}', "utf-8")
+    v = view.build(tmp_path, AT)
+    assert v["ativos"][0]["provento_12m"] is None and v["total"]["sem_preco"] == v["total"]["sem_proventos"] == 1
+
+
+def test_results_of_version_1_get_the_dividends_the_same_day():
+    old = r.fetch("MXRF11", {}, AT, says(B3), says(PAID))
+    del old["proventos"]
+    assert r.fetch("MXRF11", old, AT, says(B3), says(PAID))["proventos"] == PAID.proventos

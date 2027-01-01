@@ -137,6 +137,15 @@ def test_window_position_that_cannot_be_saved_does_not_hold_the_exit(monkeypatch
     assert gone == ["hide", "aviso", "destroy"]
 
 
+def test_leaving_before_the_window_exists_still_leaves():
+    """--sair right after opening: there is no position to keep yet."""
+    gone = []
+    j = object.__new__(programa.Janela)
+    j._w, j._saindo = type("W", (), {"native": None, "destroy": lambda s: gone.append("destroy")})(), False
+    j.encerrar()
+    assert gone == ["destroy"]
+
+
 def test_opening_right_after_sair_waits_and_opens(monkeypatch):
     """The first program still holds the name while it closes; it no longer shows its window."""
     trava = programa.Trava(51996)

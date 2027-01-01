@@ -1,4 +1,4 @@
-"""Gera o instalador do programa para Windows, com Python, bibliotecas e modelo de voz dentro.
+"""Gera o instalador do programa para Windows, com Python e bibliotecas dentro.
 
 Primeiro monta a pasta build/programa, depois o dist/AgentsDashboard-Setup-<versão>.exe.
 
@@ -32,13 +32,6 @@ PYTHON_ARQUIVO = "cpython-3.14.11+20261215-x86_64-pc-windows-msvc-install_only_s
 PYTHON_URL = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/" + PYTHON_ARQUIVO.replace("+", "%2B")
 PYTHON_SHA = "2f672c11688b2da2978d8cdad544ae6b8260e015a913f0890b57855da0d7a69d"
 
-VOZ_URL = "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/"
-VOZ = {
-    "model.bin": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
-    "config.json": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
-    "tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
-    "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
-}
 INNO_ARQUIVO = "innosetup-6.7.3.exe"
 INNO_URL = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/" + INNO_ARQUIVO
 INNO_SHA = "9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732"
@@ -102,12 +95,6 @@ def inno_setup() -> Path:
         subprocess.run([str(exe), "/PORTABLE=1", "/CURRENTUSER", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NOICONS", f"/DIR={pasta}"],
                        check=True, timeout=300)
     return pasta
-
-
-def modelo_de_voz() -> Path:
-    for nome, sha in VOZ.items():
-        baixar(VOZ_URL + nome, sha, f"voz-small/{nome}")
-    return BAIXADOS / "voz-small"
 
 
 # ─── Python and libraries ─────────────────────────────────────────────────────
@@ -225,7 +212,7 @@ def pessoais(pasta: Path, emails=()) -> list:
     achados = []
     for arquivo in sorted(p for p in pasta.rglob("*") if p.is_file()):
         nome = arquivo.relative_to(pasta).as_posix()
-        if not nome.startswith(("python/", "models/")) and PERSONAL.search(nome):
+        if not nome.startswith("python/") and PERSONAL.search(nome):
             achados.append(f"{nome}: arquivo pessoal")
             continue
         dados = arquivo.read_bytes().lower()
@@ -283,7 +270,8 @@ def licencas(python: Path, destino: Path) -> None:
     shutil.copy2(LICENCAS / "supertonic.txt", destino)
     shutil.copy2(LICENCAS / "inno-setup.txt", destino)
     (destino / "LEIA.txt").write_text(
-        "O Agents Dashboard leva junto o Python, um modelo de reconhecimento de voz e as bibliotecas abaixo.\n"
+        "O Agents Dashboard leva junto o Python e as bibliotecas abaixo.\n"
+        "Os modelos de voz são baixados só por quem quer usar a voz. As licenças deles também estão aqui.\n"
         "Cada pasta tem a licença de uma delas.\n\n" + "\n".join(linhas) + "\n", "utf-8")
 
 
@@ -332,7 +320,6 @@ def montar(saida: Path, painel: Path, email: Path) -> Path:
     python = python_incluido(_git(painel, "show", "HEAD:./installer/requisitos-programa.txt"))
     print("Juntando tudo...")
     shutil.copytree(python, tmp / "python")
-    shutil.copytree(modelo_de_voz(), tmp / "models" / "voz-small")
     with tempfile.TemporaryDirectory() as fonte:
         do_git(painel, Path(fonte), lambda p: p[0] == "desktop")
         iniciador(Path(fonte) / "desktop", _versao(tmp), tmp / "AgentsDashboard.exe")

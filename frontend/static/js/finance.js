@@ -3,7 +3,7 @@ import { api, financeApi } from './api.js';
 import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { esc } from './util.js';
-import { statsHTML, subtitle, tableHTML } from './finance-view.js';
+import { parseQuantity, statsHTML, subtitle, tableHTML, totalsHTML } from './finance-view.js';
 
 const POLL_MS = 10000;
 
@@ -17,11 +17,17 @@ export class FinancePage {
     this.destroyed = false;
     this.onClick = this.onClick.bind(this);
     this.onSubmit = this.onSubmit.bind(this);
+    this.onChange = this.onChange.bind(this);
+    this.onKey = this.onKey.bind(this);
+    this.saving = Promise.resolve(); // uma quantidade por vez, na ordem em que foram digitadas
+    this.waiting = 0;
     root.addEventListener('click', this.onClick);
     root.addEventListener('submit', this.onSubmit);
+    root.addEventListener('change', this.onChange);
+    root.addEventListener('keydown', this.onKey);
     root.innerHTML = '<div class="page"><div class="list-empty">Carregando…</div></div>';
     this.load();
-    this.timer = setInterval(() => { if (!document.hidden && !this.busy) this.load(); }, POLL_MS);
+    this.timer = setInterval(() => { if (!document.hidden && !this.busy && !this.waiting) this.load(); }, POLL_MS);
   }
 
   destroy() {
@@ -29,6 +35,8 @@ export class FinancePage {
     clearInterval(this.timer);
     this.root.removeEventListener('click', this.onClick);
     this.root.removeEventListener('submit', this.onSubmit);
+    this.root.removeEventListener('change', this.onChange);
+    this.root.removeEventListener('keydown', this.onKey);
   }
 
   async load() {
@@ -75,6 +83,7 @@ export class FinancePage {
       <div class="page-head"><div><h1>Finanças</h1><p id="fin-sub"></p></div>
         <button class="btn" data-refresh>${icon('restart', 15)} Atualizar</button></div>
       <div id="fin-alerts"></div>
+      <div id="fin-totals"></div>
       <div class="stat-row fin-stats" id="fin-stats"></div>
       <section class="panel">
         <header class="panel-head"><h2>${icon('chart', 15)} Meus ativos</h2>
@@ -91,14 +100,29 @@ export class FinancePage {
     if (el && el._html !== html) { el._html = html; el.innerHTML = html; }  // só troca o que mudou: não pisca nem perde o foco
   }
 
+  /** Redesenha sem atrapalhar quem está digitando as cotas de outro ativo. */
+  setTable(html) {
+    const at = document.activeElement?.closest?.('[data-qty]');
+    const typing = at && { code: at.dataset.qty, value: at.value, dirty: at.value !== at.defaultValue, from: at.selectionStart, to: at.selectionEnd };
+    this.set('#fin-table', html);
+    if (!typing || at.isConnected) return;
+    const input = this.root.querySelector(`[data-qty="${typing.code}"]`);
+    if (!input || input.disabled) return;
+    input.focus();
+    if (typing.dirty) input.value = typing.value;
+    input.setSelectionRange(typing.from, typing.to);
+  }
+
   update() {
     const v = this.view;
     if (!v?.agent_id || !this.root.querySelector('#fin-table')) return;
     this.set('#fin-sub', esc(subtitle(v)));
     this.set('#fin-stats', statsHTML(v.resumo));
-    this.set('#fin-table', tableHTML(v, this.busy));
+    this.set('#fin-totals', totalsHTML(v));
+    this.setTable(tableHTML(v, this.busy));
     this.set('#fin-foot', `<span>A variação compara com o fechamento anterior. Preços da B3, que podem ter alguns minutos de atraso;
-      histórico do Yahoo Finance. Você também pode editar a lista em <code>${esc(v.arquivo)}</code></span>`);
+      histórico${v.cotas ? ' e proventos' : ''} do Yahoo Finance.${v.cotas ? ` Proventos são aproximados: o que cada cota pagou × as suas cotas de hoje,
+      em valor bruto. "Ex" é o dia a partir do qual quem compra não recebe; o dinheiro cai depois. As cotas ficam só neste PC.` : ''} Você também pode editar a lista em <code>${esc(v.arquivo)}</code></span>`);
     this.root.querySelectorAll('[data-refresh], #fin-form button').forEach(b => { b.disabled = this.busy; });
     this.root.querySelector('[data-refresh]').classList.toggle('is-busy', this.busy);
     this.updateAgent();
@@ -108,6 +132,10 @@ export class FinancePage {
     const agent = this.agents().find(a => a.id === this.view.agent_id);
     const alerts = [];
     if (this.view.problema) alerts.push(`<div class="em-alert t-err">${icon('alert', 15)}<span>${esc(this.view.problema)}</span></div>`);
+    if (this.view.cotas === false) {
+      alerts.push(`<div class="em-alert t-warn">${icon('info', 15)}<span>Atualize o módulo Finanças para informar suas cotas e ver quanto você tem.</span>
+        <a class="btn btn-sm" href="#/modulos">Ver módulos</a></div>`);
+    }
     if (agent && agent.status !== 'running') {
       alerts.push(`<div class="em-alert t-warn">${icon('info', 15)}<span>O agente está parado. Os preços só mudam quando você clica em Atualizar.</span>
         <button class="btn btn-sm btn-go" data-start>${icon('play', 13)} Iniciar agente</button></div>`);
@@ -144,6 +172,35 @@ export class FinancePage {
     if (!code) { input.focus(); return; }
     if (await this.run(() => financeApi.add(code), `${code} adicionado`)) input.value = '';
     input.focus();
+  }
+
+  onKey(e) {
+    const input = e.target.closest?.('[data-qty]');
+    if (!input) return;
+    if (e.key === 'Enter') input.blur(); // o "change" salva
+    if (e.key === 'Escape') { input.value = input.defaultValue; input.blur(); }
+  }
+
+  onChange(e) {
+    const input = e.target.closest('[data-qty]');
+    if (!input) return;
+    const code = input.dataset.qty, amount = parseQuantity(input.value);
+    if (amount === null) {
+      input.value = input.defaultValue;
+      toast('A quantidade precisa ser um número inteiro, como 100.', 'error');
+      return;
+    }
+    input.defaultValue = input.value;
+    this.waiting += 1;
+    this.asked += 1;
+    this.saving = this.saving.then(async () => {
+      let view = null;
+      try { view = await financeApi.setQuantity(code, amount); } catch (err) { if (!this.destroyed) toast(err.message, 'error'); }
+      this.waiting -= 1;
+      this.asked += 1;
+      if (this.waiting) return; // a resposta da última já traz todas
+      if (view) this.show(view); else this.load();
+    });
   }
 
   async onClick(e) {

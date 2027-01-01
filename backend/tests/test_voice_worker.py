@@ -80,7 +80,7 @@ class Rig:
         self.clock, self.sent = Clock(), []
         self.mic = FakeMic(self.clock)
         self.speaker = FakeSpeaker(self.mic.log)
-        self.loop = vw.Loop(self.mic, lambda blocks, hints: f"{''.join(blocks).strip('.')}|{hints}",
+        self.loop = vw.Loop(self.mic, lambda blocks, hints, careful=False: f"{''.join(blocks).strip('.')}|{hints}{'!' if careful else ''}",
                             self.speaker, self.sent.append, vw.Segmenter(speech), clock=self.clock, idle_wait=0)
         self.cmd("config", wake=False, mic="", voice="Daniel", volume=80, hints="H")
 
@@ -125,6 +125,15 @@ def test_segmenter_splits_two_sentences():
 def test_segmenter_never_grows_past_the_model_window():
     out = feed(vw.Segmenter(speech), "a" * 200)
     assert len(out) == 2 and all(len(x) <= vw.MAX_S / vw.BLOCK_S for x in out)
+
+
+def test_segmenter_looks_only_at_the_end_of_a_long_speech():
+    """The whole of it every 0.1 s would be too much for a slow PC."""
+    seen = []
+    seg = vw.Segmenter(lambda blocks: (seen.append(len(blocks)), speech(blocks))[1])
+    out = [x for x in (seg.feed(b, 1.5, 28) for b in "." * 20 + "a" * 120 + "." * 10 + "b" * 30 + "." * 20) if x]
+    assert ["".join(x) for x in out] == ["..." + "a" * 120 + "." * 10 + "b" * 30 + "..."]
+    assert max(seen) <= vw.MAX_S / vw.BLOCK_S and not seg.cut
 
 
 def test_microphone_is_closed_until_asked(rig):
@@ -467,3 +476,55 @@ def test_speaking_still_works_after_the_microphone_was_opened():
         print("falou")"""
     r = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and "falou" in r.stdout, f"{r.returncode & 0xffffffff:#x} {r.stderr[-300:]}"
+
+
+# ─── A long dictation (the Conversa page) ─────────────────────────────────────
+
+def test_long_listen_is_heard_whole_until_the_pause(rig):
+    """In pieces, each one loses the sense of the others and comes out worse."""
+    rig.mic.blocks = list("aa" + "." * 12 + "bb" + "." * 12 + "cc" + "." * 60)
+    rig.cmd("listen", seconds=8, beep=False, long=True)
+    rig.run(8)
+    gap = "." * 12
+    assert rig.events("text") == [{"ev": "text", "text": f"aa{gap}bb{gap}cc|H!", "direct": True, "more": True}]
+    assert rig.events("silence") == [{"ev": "silence"}] and not rig.mic.is_open
+    assert rig.states() == ["hearing", "idle"]
+
+
+def test_long_listen_takes_speech_without_a_pause(rig):
+    rig.mic.blocks = list("a" * 400 + "." * 60)
+    rig.cmd("listen", seconds=8, beep=False, long=True)
+    rig.run(46)
+    assert sum(e["text"].count("a") for e in rig.events("text")) == 400 and len(rig.events("silence")) == 1
+
+
+def test_long_listen_stops_at_120_seconds(rig):
+    rig.mic.blocks = list(("a" * 10 + "." * 10) * 100)
+    rig.cmd("listen", seconds=8, beep=False, long=True)
+    rig.run(119)
+    assert rig.events("silence") == []
+    rig.run(12)
+    assert len(rig.events("silence")) == 1 and not rig.mic.is_open
+
+
+def test_a_conversation_goes_without_the_names_as_hints(rig):
+    """In the measures they pulled the words to them when the voice came from far."""
+    rig.mic.blocks = list("aa" + "." * 30)
+    rig.cmd("listen", seconds=8, beep=False, long=True, hints=False)
+    rig.run(4)
+    assert [e["text"] for e in rig.events("text")] == ["aa|!"]
+
+
+def test_long_listen_gives_up_when_nobody_speaks(rig):
+    rig.cmd("listen", seconds=8, beep=False, long=True)
+    rig.run(9)
+    assert rig.events("text") == [] and len(rig.events("silence")) == 1
+
+
+def test_the_next_listen_is_short_again(rig):
+    rig.cmd("listen", seconds=8, beep=False, long=True)
+    rig.cmd("cancel")
+    rig.mic.blocks = list("aa" + "." * 12 + "bb" + "." * 12)
+    rig.cmd("listen", seconds=8, beep=False)
+    rig.run(3)
+    assert rig.events("text") == [{"ev": "text", "text": "aa|H", "direct": True}]

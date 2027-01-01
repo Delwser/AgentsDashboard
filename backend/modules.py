@@ -1,7 +1,7 @@
 """Modules: functions the person installs only if they want them, in the Módulos page.
 
-Each one is an agent downloaded from our releases, plus a page that already comes with the dashboard and
-stays hidden until the agent is on the list. The catalogue is part of the program and fixes the address,
+Each one is downloaded from our releases, plus a page that already comes with the dashboard and stays hidden
+until the module is there. Most are agents; one without a script is only a folder with files. The catalogue is part of the program and fixes the address,
 size and fingerprint of every file, so a new version of a module arrives with a new version of the dashboard.
 """
 from __future__ import annotations
@@ -38,8 +38,8 @@ class Module(NamedTuple):
     release: str               # version of the dashboard whose release has the file
     size: int
     sha: str
-    marker: str                # file that tells an agent's folder is this module
-    script: str
+    marker: str                # file that tells a folder is this module
+    script: str                # "" = not an agent
     personal: Tuple[str, ...]  # never replaced nor deleted
 
     @property
@@ -50,9 +50,15 @@ class Module(NamedTuple):
 CATALOG: Dict[str, Module] = {m.id: m for m in (
     Module("financas", "Finanças",
            "Acompanha o preço dos ativos da B3 que você escolher: quanto cada um subiu ou caiu hoje e em 30 dias. "
+           "Com as suas cotas, mostra também quanto você tem e os proventos aproximados. "
            "Só mostra números, não recomenda comprar nem vender.",
-           "#/financas", "1.0.0", "2.5.0", 25348,
-           "2d67f510702727efa5cb9c679af743686fb1e923dc02287226f9766d757254f9", "financecore/view.py", "finance_agent.py", ("ativos.json", "dados")),
+           "#/financas", "1.1.0", "2.7.0", 30549,
+           "dd9fb1c349b5c83cbc5891e0d2c5edf0c501a5e358026ee5b43d7e0a2676cc7a", "financecore/view.py", "finance_agent.py", ("ativos.json", "dados")),
+    Module("conversa", "Conversa",
+           "Converse com uma IA por texto ou voz, dentro do painel. Usa a ferramenta que você já tem no PC, com a sua "
+           "própria conta. O que você escreve, e o que ela consulta, vai para a empresa dela.",
+           "#/conversa", "1.0.0", "2.7.0", 8960,
+           "9f04f474770c153a5b6b2852b333ff7d345fc0cf06e2166c78fa27b509be463f", "painel_mcp.py", "", ()),
 )}
 
 _lock = threading.RLock()
@@ -92,12 +98,23 @@ def _manifest(m: Module) -> Dict:
         return {"version": "", "files": []}
 
 
+def folder(module_id: str) -> Optional[Path]:
+    """Of a module that is not an agent, once it is whole."""
+    m = CATALOG[module_id]
+    return FOLDER / m.id if (FOLDER / m.id / m.marker).is_file() and _manifest(m)["version"] else None
+
+
+def _agent(m: Module) -> Optional[Tuple[str, str]]:
+    return agent_with(m.marker) if m.script else None
+
+
 def _look(m: Module) -> Dict:
-    found, job = agent_with(m.marker), _jobs.get(m.id)
-    own = bool(found) and _own(found[1], m)
+    found, job = _agent(m), _jobs.get(m.id)
+    installed = bool(found if m.script else folder(m.id))
+    own = installed and (not m.script or _own(found[1], m))
     out = {"id": m.id, "name": m.name, "about": m.about, "route": m.route, "version": m.version, "size": m.size,
-           "state": "ready" if found else "missing", "step": "", "percent": None, "error": None,
-           "agent_id": found and found[0], "own": own, "update": own and _manifest(m)["version"] != m.version}
+           "state": "ready" if installed else "missing", "step": "", "percent": None, "error": None,
+           "agent_id": found and found[0], "installed": installed, "own": own, "update": own and _manifest(m)["version"] != m.version}
     if job and job.running:
         return {**out, "state": "downloading", "step": job.step, "percent": job.percent}
     if job and job.error:
@@ -110,7 +127,7 @@ def look() -> List[Dict]:
 
 
 def hidden_pages() -> set:
-    return {m.route for m in CATALOG.values() if not agent_with(m.marker)}
+    return {m.route for m in CATALOG.values() if not (_agent(m) if m.script else folder(m.id))}
 
 
 def _get(module_id: str) -> Module:
@@ -131,7 +148,7 @@ def install(module_id: str) -> None:
     with _lock:
         if m.id in _jobs and _jobs[m.id].running:
             return
-        found = agent_with(m.marker)
+        found = _agent(m)
         if found and not _own(found[1], m):
             raise am.Conflict(f"O módulo {m.name} já está instalado, com um agente que você cadastrou.")
         _jobs[m.id] = _Job(m)
@@ -144,7 +161,7 @@ def remove(module_id: str) -> None:
         if m.id in _jobs and _jobs[m.id].running:
             raise am.Conflict("Espere a instalação terminar.")
         _jobs.pop(m.id, None)
-        found = agent_with(m.marker)
+        found = _agent(m)
         if found:
             am.delete_agent(found[0])
         if not found or _own(found[1], m):
@@ -234,7 +251,7 @@ class _Job:
 
     def _apply(self, m: Module, data: bytes) -> None:
         with _lock:
-            found, target, old = agent_with(m.marker), FOLDER / m.id, _manifest(m)["files"]
+            found, target, old = _agent(m), FOLDER / m.id, _manifest(m)["files"]
             was_running = bool(found) and am.get_agent(found[0])["status"] == "running"
             if was_running:
                 am.stop_agent(found[0])
@@ -249,6 +266,8 @@ class _Job:
             _tidy(target)
             (target / MANIFEST).write_text(json.dumps({"version": m.version, "files": names}), "utf-8")
             _tell()
+            if not m.script:
+                return
             if found:
                 agent_id = found[0]
             else:

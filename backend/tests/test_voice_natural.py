@@ -11,8 +11,10 @@ import pytest
 from conftest import wait_for
 from fastapi.testclient import TestClient
 
+import downloads
 import main
 import voice_config
+import voice_models
 import voice_natural as vn
 
 c = TestClient(main.app, base_url="http://localhost")
@@ -51,11 +53,11 @@ class Server:
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     s = Server()
-    monkeypatch.setattr(vn, "SOURCE", s.url)
-    monkeypatch.setattr(vn, "FOLDER", tmp_path / "voz-natural")
-    monkeypatch.setattr(vn, "FILES", [(n, len(b), hashlib.sha256(b).hexdigest()) for n, b in BODIES.items()])
-    monkeypatch.setattr(vn, "_job", None)
-    monkeypatch.setattr(vn, "WAITS", (0, 0))
+    monkeypatch.setattr(vn.PACK, "source", s.url)
+    monkeypatch.setattr(vn.PACK, "folder", tmp_path / "voz-natural")
+    monkeypatch.setattr(vn.PACK, "files", [(n, len(b), hashlib.sha256(b).hexdigest()) for n, b in BODIES.items()])
+    monkeypatch.setattr(vn.PACK, "_job", None)
+    monkeypatch.setattr(downloads, "WAITS", (0, 0))
     yield s
     s.http.shutdown()
 
@@ -69,7 +71,7 @@ def test_download_puts_everything_in_place_and_tells(server):
     seen, done = [], []
     vn.install(changed=lambda: seen.append(vn.state()["percent"]), done=lambda: done.append(vn.ready()))
     assert finished() and vn.state()["state"] == "ready" and done == [True]
-    assert {f.relative_to(vn.FOLDER).as_posix(): f.read_bytes() for f in vn.FOLDER.rglob("*") if f.is_file()} == BODIES
+    assert {f.relative_to(vn.PACK.folder).as_posix(): f.read_bytes() for f in vn.PACK.folder.rglob("*") if f.is_file()} == BODIES
     assert 100 in seen and seen.count(100) <= 2  # one message per percent, not per block
 
 
@@ -107,9 +109,9 @@ def test_site_that_refuses(server, status, said, times):
 
 
 def test_reason_is_told_even_with_part_already_downloaded(server, monkeypatch):
-    monkeypatch.setattr(vn, "FILES", vn.FILES[::-1])
-    real = vn.net.urlopen
-    monkeypatch.setattr(vn.net, "urlopen", lambda url, *a, **k: real(url, *a, **k) if url.endswith("json") else real(server.url + "nada"))
+    monkeypatch.setattr(vn.PACK, "files", vn.PACK.files[::-1])
+    real = downloads.net.urlopen
+    monkeypatch.setattr(downloads.net, "urlopen", lambda url, *a, **k: real(url, *a, **k) if url.endswith("json") else real(server.url + "nada"))
     server.bodies["nada"] = b""
     vn.install()
     assert finished()
@@ -121,13 +123,13 @@ def test_page_of_a_filter_instead_of_the_file(server):
     server.bodies["onnx/a.onnx"] = b"<html>bloqueado</html>"
     vn.install()
     assert finished()
-    assert "bloqueou" in vn.state()["error"] and not [f for f in vn.FOLDER.rglob("*") if f.is_file()]
+    assert "bloqueou" in vn.state()["error"] and not [f for f in vn.PACK.folder.rglob("*") if f.is_file()]
 
 
 def test_certificate_problem_is_explained(server, monkeypatch):
     def fail(*_a, **_k):
-        raise vn.urllib.error.URLError(ssl.SSLCertVerificationError("x"))
-    monkeypatch.setattr(vn.net, "urlopen", fail)
+        raise downloads.urllib.error.URLError(ssl.SSLCertVerificationError("x"))
+    monkeypatch.setattr(downloads.net, "urlopen", fail)
     vn.install()
     assert finished()
     assert "certificado" in vn.state()["error"] and "antivírus" in vn.state()["error"]
@@ -138,11 +140,11 @@ def test_changed_file_is_refused_and_not_kept(server):
     vn.install()
     assert finished()
     assert vn.state()["state"] == "error" and not vn.ready()
-    assert not [f for f in vn.FOLDER.rglob("*") if f.is_file()]
+    assert not [f for f in vn.PACK.folder.rglob("*") if f.is_file()]
 
 
 def test_without_room_it_says_so_before_downloading(server, monkeypatch):
-    monkeypatch.setattr(vn.shutil, "disk_usage", lambda p: type("Uso", (), {"free": 1}))
+    monkeypatch.setattr(downloads.shutil, "disk_usage", lambda p: type("Uso", (), {"free": 1}))
     vn.install()
     assert finished()
     assert "espaço" in vn.state()["error"] and server.asked == []
@@ -151,7 +153,7 @@ def test_without_room_it_says_so_before_downloading(server, monkeypatch):
 def test_ready_needs_every_file_whole(server):
     vn.install()
     assert finished() and vn.ready()
-    (vn.FOLDER / "voz.json").write_bytes(b"{")
+    (vn.PACK.folder / "voz.json").write_bytes(b"{")
     assert not vn.ready() and vn.state()["state"] == "missing"
 
 
@@ -164,9 +166,11 @@ def test_route_downloads_and_chooses_the_voice(server):
 
 
 def test_real_list_is_pinned():
-    assert len(vn.REVISION) == 40 and vn.REVISION in vn.SOURCE and vn.SOURCE.startswith("https://huggingface.co/")
-    assert all(len(sha) == 64 and size > 0 for _, size, sha in vn.FILES)
-    names = [n for n, _, _ in vn.FILES]
+    assert len(vn.REVISION) == 40 and vn.REVISION in vn.PACK.source
+    for pack in (vn.PACK, *voice_models.PACKS.values()):
+        assert pack.source.startswith(f"https://{pack.site}/") and pack.files
+        assert all(len(sha) == 64 and size > 0 for _, size, sha in pack.files)
+    names = [n for n, _, _ in vn.PACK.files]
     assert all(f"voice_styles/{v.style}.json" in names for v in vn.VOICES)
 
 

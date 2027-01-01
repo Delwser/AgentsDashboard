@@ -17,7 +17,7 @@ PAINEL = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(PAINEL / "backend"), str(PAINEL / "installer")]
 
 # What the module starts with, in files that are the person's from then on
-COMECO = {"financas": {"ativos.json": '{\n  "ativos": [],\n  "intervalo_minutos": 5\n}\n'}}
+COMECO = {"financas": {"ativos.json": '{\n  "ativos": [],\n  "intervalo_minutos": 60\n}\n'}, "conversa": {}}
 
 
 def pacote(pasta: Path, modulo) -> bytes:

@@ -228,3 +228,69 @@ def test_same_folder_by_another_path_is_still_ours(shop, tmp_path, monkeypatch):
     assert look()["own"]
     c.delete("/api/modules/financas")
     assert [f.name for f in (real / "modulos").rglob("*") if f.is_file()] == ["ativos.json"]
+
+
+# ─── A module that is not an agent (Conversa) ─────────────────────────────────
+
+def chat_module(shop, monkeypatch, files, version):
+    shop.body = packed(files)
+    monkeypatch.setitem(modules.CATALOG, "conversa", modules.CATALOG["conversa"]._replace(
+        version=version, size=len(shop.body), sha=hashlib.sha256(shop.body).hexdigest()))
+
+
+def chat_look():
+    return next(m for m in c.get("/api/modules").json() if m["id"] == "conversa")
+
+
+def chat_install():
+    assert c.post("/api/modules/conversa").status_code == 202
+    assert wait_for(lambda: chat_look()["state"] != "downloading")
+    return chat_look()
+
+
+def test_module_without_agent_installs_updates_and_removes(shop, monkeypatch):
+    told = []
+    monkeypatch.setattr(modules, "changed", [lambda: told.append(1)])
+    folder = modules.FOLDER / "conversa"
+    chat_module(shop, monkeypatch, {"painel_mcp.py": "V = 1", "velho.py": ""}, "1.0.0")
+    assert not chat_look()["installed"] and modules.folder("conversa") is None
+    m = chat_install()
+    assert (m["state"], m["installed"], m["own"], m["update"], m["agent_id"]) == ("ready", True, True, False, None)
+    assert modules.folder("conversa") == folder and am.list_agents() == [] and len(told) == 1
+    chat_module(shop, monkeypatch, {"painel_mcp.py": "V = 2"}, "1.1.0")
+    assert chat_look()["update"]
+    assert not chat_install()["update"] and (folder / "painel_mcp.py").read_text() == "V = 2" and not (folder / "velho.py").exists()
+    assert am.list_agents() == [] and len(told) == 2
+    assert c.delete("/api/modules/conversa").status_code == 204
+    assert not chat_look()["installed"] and not folder.exists() and len(told) == 3
+
+
+def test_hidden_page_follows_the_module(shop, monkeypatch):
+    chat_module(shop, monkeypatch, {"painel_mcp.py": ""}, "1.0.0")
+    assert "#/conversa" in modules.hidden_pages()
+    chat_install()
+    assert "#/conversa" not in modules.hidden_pages()
+
+
+def test_own_agent_with_the_same_file_is_not_this_module(shop, tmp_path, monkeypatch):
+    chat_module(shop, monkeypatch, {"painel_mcp.py": ""}, "1.0.0")
+    (tmp_path / "meu").mkdir()
+    (tmp_path / "meu" / "painel_mcp.py").write_text(SCRIPT)
+    am.create_agent("a1", name="Meu", folder=str(tmp_path / "meu"), script="painel_mcp.py")
+    assert not chat_look()["installed"]
+    chat_install()
+    c.delete("/api/modules/conversa")
+    assert [a["id"] for a in am.list_agents()] == ["a1"] and (tmp_path / "meu" / "painel_mcp.py").exists()
+
+
+def test_half_installed_is_not_installed(shop):
+    folder = modules.FOLDER / "conversa"
+    folder.mkdir(parents=True)
+    (folder / "painel_mcp.py").write_text("")
+    (folder / "modulo.json").write_text('{"version": "", "files": ["painel_mcp.py"]}')
+    assert not chat_look()["installed"]
+
+
+def test_agent_modules_say_installed_too(shop):
+    assert not look()["installed"]
+    assert install()["installed"]

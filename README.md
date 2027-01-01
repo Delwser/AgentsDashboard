@@ -18,7 +18,7 @@ jeitos, com as mesmas telas:
 3. Já usava o modo navegador? Na primeira abertura, escolha **Trazer dados** e aponte a pasta do painel.
    Ela não é alterada. A opção também fica em **Personalizar**.
 
-O que já vem junto: Python, o reconhecimento de voz (desligado até você ligar) e o agente de e-mail.
+O que já vem junto: Python e o agente de e-mail. O reconhecimento de voz é opcional: um botão na página **Voz** baixa o que falta (486 MB).
 
 **Perto do relógio.** O **X** só esconde a janela: agentes, lembretes e a escuta por voz continuam. Clique
 no ícone para abrir de novo. No botão direito ficam **Abrir**, **Escuta por voz** e **Sair**. O ícone muda
@@ -46,16 +46,17 @@ do Windows, nunca em arquivo.
 | Quando | Para onde |
 |---|---|
 | Uma vez por dia, para saber se há versão nova (dá para desligar em **Personalizar**), e em **Verificar agora** | GitHub. Nenhum dado seu é enviado |
-| **Atualizar** | GitHub (cerca de 520 MB) |
+| **Atualizar** | GitHub (cerca de 90 MB) |
 | **Instalar bibliotecas** | PyPI, ou o que o `requirements.txt` mandar |
 | **Instalar a IA** | winget e Ollama |
-| **Baixar vozes naturais** | Hugging Face |
+| **Baixar a voz** e **Baixar vozes naturais** | Hugging Face |
 | E-mails, se você cadastrar uma conta | Gmail |
 | **Instalar** um módulo | GitHub |
-| Finanças, se você instalar o módulo | B3 e Yahoo Finance. Só o código do ativo é enviado |
+| Finanças, se você instalar o módulo | B3 e Yahoo Finance. Só o código do ativo é enviado; as cotas ficam no seu PC (e só vão para a IA se você perguntar dela na Conversa) |
+| Conversa, se você instalar o módulo | A empresa da IA que você usa (no Claude Code, a Anthropic): o que você escreve e o que ela consulta para responder |
 | Google Agenda, se você conectar | Google |
 
-A voz, as notas e os resumos funcionam no próprio PC. O que os seus agentes acessam depende deles.
+A voz, as notas e os resumos funcionam no próprio PC; na Conversa, o áudio vira texto no PC e só o texto sai. O que os seus agentes acessam depende deles.
 
 O programa e o modo navegador usam a mesma porta, então só um roda por vez. Para montar o instalador, veja
 [docs/programa.md](docs/programa.md).
@@ -170,7 +171,7 @@ Passo a passo em [docs/google-agenda.md](docs/google-agenda.md).
 Cuide dos agentes, dos e-mails e das tarefas falando: "Iniciar o email" → "Executando Email-agent". É opcional e vem desligada.
 
 1. No modo navegador, depois do `INSTALAR.bat`, dê dois cliques em `instalar_voz.bat` (cerca de 500 MB, uma vez só) e recarregue o
-   painel. No programa ela já vem instalada.
+   painel. No programa, clique em **Baixar a voz** (486 MB, uma vez só) na página **Voz**.
 2. Clique na engrenagem ao lado do microfone, no topo, e ligue **Usar voz**.
 3. Clique no microfone e fale. Pelo botão não precisa dizer o nome do assistente.
 
@@ -196,11 +197,36 @@ A frase não precisa ser igual. Em dúvida, o assistente pergunta "Você quis di
 sempre pede confirmação. Ler os e-mails leva alguns minutos: ele avisa que começou e fala quando termina
 (uma leitura de menos de 5 minutos é reaproveitada). Para interromper uma fala, clique no microfone.
 
-**Privacidade:** o reconhecimento roda no próprio PC. Nenhum áudio é gravado nem enviado, e o que for dito
-sem chamar o assistente é descartado. A internet só é usada para instalar a voz e baixar as vozes naturais.
+**Quem responde** (com o módulo Conversa instalado):
+
+| Modo | O que faz |
+|---|---|
+| **Só este PC** (padrão) | Só os comandos da lista. O mais rápido, e nada sai do PC |
+| **Híbrido** | Os comandos da lista são feitos aqui, na hora; o resto vai para a IA |
+| **Só a IA** | Tudo vai para a IA, menos as rotinas. Entende qualquer jeito de pedir, mas demora alguns segundos |
+
+Para uma pergunta longa, diga só o nome, espere o bipe e fale: aí as pausas não cortam a frase. "Cancela" interrompe a IA.
+
+Chamar pelo nome serve para **uma** pergunta ou um comando por vez, de qualquer aba. Para uma conversa contínua, em que ela
+responde e volta a ouvir sozinha, use **Ligar** na aba Conversa.
+
+**Privacidade:** o reconhecimento roda no próprio PC. Nenhum áudio é gravado nem enviado, em nenhum modo, e o que for dito
+sem chamar o assistente é descartado. Nos modos com IA, o texto do que você diz depois do nome vai para a empresa dela e
+gasta o seu plano. Fora isso, a internet só é usada para instalar a voz e fazer os downloads que você pedir.
+
+**Modelo e onde processar:** medido num Ryzen 5 3600 com RTX 3060 Ti; em outro PC muda.
+
+| Modelo | No processador | Na placa NVIDIA | Download |
+|---|---|---|---|
+| **Leve** (padrão) | 0,6 s por frase, 0,3 GB de memória | 0,2 s, 0,4 GB da placa | 486 MB |
+| **Preciso** | 9 s por frase, 0,8 GB de memória | 0,2 s, 1 GB da placa | 1,6 GB |
+
+O preciso erra menos em conversa e longe do microfone (com a voz bem longe, 1 em cada 10 palavras, contra 1 em cada 3 do leve,
+em vozes simuladas); nos comandos curtos, o leve foi um pouco melhor nos testes. Para usar a placa, o painel
+baixa mais 553 MB da NVIDIA, uma vez só. Ele verifica se o PC tem a placa e, se ela falhar, volta ao leve no processador e avisa.
 
 **Limites:** o reconhecimento erra às vezes, mais ainda com barulho: nos testes com voz de gente, cerca de 1 em cada 8 frases precisou ser repetida. O reconhecimento
-usa o processador por menos de 1 s a cada frase ouvida e cerca de 400 MB de memória.
+usa, com o modelo leve no processador, menos de 1 s a cada frase ouvida e cerca de 400 MB de memória.
 
 **Vozes naturais:** a resposta falada usa as vozes do Windows em português. Para uma voz mais parecida com gente,
 clique em **Baixar vozes naturais** na página Voz (cerca de 400 MB, uma vez só). São duas, uma masculina e uma
@@ -236,6 +262,7 @@ As senhas de app ficam no Cofre de Credenciais do Windows.
 Aba **Módulos**: funções à parte, que só aparecem para quem instala. **Instalar** baixa o módulo do GitHub, confere o
 arquivo, cadastra o agente dele e mostra a aba nova. Quando uma versão do painel traz um módulo mais novo, aparece
 **Atualizar**. **Remover** tira o agente e a aba, mas guarda o que você cadastrou, para o caso de instalar de novo.
+A Conversa é a exceção: não tem agente, só a aba.
 
 ### Finanças
 
@@ -244,11 +271,44 @@ Acompanha os ativos da B3 que você escolher (ex.: `MXRF11`).
 - **Preço**, variação contra o fechamento anterior e variação de 30 dias com gráfico, do que mais subiu ao que mais
   caiu. No topo, quantos subiram, caíram ou ficaram iguais.
 - **Adicionar ativo** e a lixeira mudam a lista. Ela fica no `ativos.json` da pasta do agente e pode ser editada à mão.
-- O agente busca a cada 5 minutos no horário do pregão. **Atualizar** busca na hora, mesmo com ele parado.
+- O agente busca a cada 1 hora no horário do pregão. Para mudar, edite `intervalo_minutos` no `ativos.json`. **Atualizar** busca na hora, mesmo com ele parado.
 - Sem internet, ficam os últimos valores com um aviso.
 - Quem já tem o Finance-Agent numa pasta própria pode cadastrá-lo à mão: vale como módulo instalado.
 
+Preencha a coluna **Cotas** para ver quanto você tem, o último provento de cada ativo e a soma de 12 meses. Os
+proventos são aproximados: o que cada cota pagou × as cotas de hoje, em valor bruto.
+
 Só mostra números: não recomenda comprar nem vender. Testes: `node --test frontend/tests/finance.test.mjs`.
+
+### Conversa
+
+Converse com uma IA por texto ou voz, dentro do painel. **O módulo usa a sua própria conta**: ele abre a ferramenta
+oficial que você já tem instalada no PC e conversa por ela. Não vem com conta, não pede chave de API e o que você usar
+conta no seu plano. Quem não quiser não instala, e a voz do painel continua funcionando no próprio PC.
+
+| Ferramenta | Conta | Só consultar | Mexer nas pastas |
+|---|---|---|---|
+| [Claude Code](https://code.claude.com/docs) 2.1 ou mais novo | Claude, com plano que inclua o Claude Code | sim | sim |
+
+- **Login:** é o da ferramenta. O painel só pergunta a ela se você entrou; não vê, não pede e não guarda senha nem token.
+  Se venceu, **Entrar** abre o login oficial numa janela à parte.
+- **Configurações** (botão com o nome da IA, no alto): qual IA responde, o que está instalado neste PC e o que ela pode fazer.
+- **Só consultar** (padrão): vê os agentes, os registros deles, as tarefas, a aba Finanças (com as suas cotas) e o uso do PC
+  (processador, memória, discos e placa NVIDIA). Não abre arquivo.
+- **Pedidos ao painel:** em qualquer nível, você pode pedir para iniciar, parar ou reiniciar agentes, abrir abas e cuidar das
+  tarefas. O painel confere se foi você que pediu, nas suas duas últimas mensagens: o que a IA lê num registro não basta.
+- **Mexer nas pastas:** lê as pastas que você escolher. Para mudar um arquivo, mostra a mudança e espera **Permitir**;
+  sem resposta em 5 minutos, vale **Negar**. Não executa comandos.
+- **Senhas:** arquivos de senha, chave e token (`.env`, `*.pem`, `.ssh`, `senhas.xlsx`, `token.json` e outros) ficam bloqueados
+  pelo nome, em qualquer nível, e não há como liberar. Uma senha escrita num arquivo comum pode ser lida: não libere pastas assim.
+- **Voz:** o microfone ouve até você fazer uma pausa e envia; a resposta é falada com a voz escolhida na página Voz.
+  Escolha entre **Resposta inteira** e **Só o resumo**. Código, tabelas e caminhos ficam só na tela.
+- **Ligar:** uma conversa sem clicar a cada fala. Uma barra fica visível em todas as abas, com **Interromper** (ou Espaço) e
+  **Desligar**. Termina também ao dizer "encerrar a chamada", com 2 minutos de silêncio ou ao fechar a janela. Tudo o que o
+  microfone entender durante a ligação vai para a IA.
+- As mensagens ficam só na memória do painel e somem ao fechá-lo. A ferramenta guarda o histórico dela, do jeito dela.
+
+Testes: `backend/tests/test_chat*.py` e `node --test frontend/tests/chat.test.mjs`. Nenhum usa uma IA de verdade.
 
 ---
 
@@ -355,11 +415,17 @@ Cor do selo: 🔴 vermelho = agentes com erro · 🟢 verde = agentes rodando ·
 | POST | `/api/voice/listen` | Ouve uma frase (`{"test": true}` só mostra o que faria) |
 | POST | `/api/voice/cancel` | Para de ouvir |
 | POST | `/api/voice/sample` | Fala uma frase de exemplo |
-| GET | `/api/modules` | Módulos: `{id, name, version, state, step, percent, error, agent_id, own, update}` |
+| GET | `/api/modules` | Módulos: `{id, name, version, state, step, percent, error, agent_id, installed, own, update}` |
 | POST / DELETE | `/api/modules/{id}` | Instala ou atualiza / remove, guardando o que é da pessoa |
 | GET | `/api/finance` | Ativos, preços e variações; `agent_id` nulo se não há agente de finanças |
 | POST / DELETE | `/api/finance/assets`, `/api/finance/assets/{código}` | Põe (`codigo`) / tira um ativo da lista |
+| PUT | `/api/finance/assets/{código}` | Guarda as cotas do ativo (`quantidade`; 0 tira) |
 | POST | `/api/finance/refresh` | Busca as cotações agora |
+| GET | `/api/chat` | Conversa: IA em uso, ferramentas do PC, login, mensagens e pedido de permissão aberto |
+| POST | `/api/chat/send`, `/dictate`, `/stop`, `/new` | Envia (`text`) / ouve e envia / para / começa outra |
+| POST | `/api/chat/check`, `/api/chat/login` | Verifica o PC de novo / abre o login da ferramenta (`provider`) |
+| PUT | `/api/chat/config` | `provider`, `level` (`consultar` ou `pastas`), `folders`, `speak` |
+| POST | `/api/chat/ask/{id}` | Responde a um pedido de permissão: `{"allow": true}` |
 | GET | `/api/shells` | Shells disponíveis nesta máquina |
 | GET | `/api/terminals` | Terminais abertos |
 | POST | `/api/terminals` | Abre: `shell`, `cwd`, `agent_id`, `command`, `run_agent` |
@@ -377,7 +443,9 @@ Cor do selo: 🔴 vermelho = agentes com erro · 🟢 verde = agentes rodando ·
 O painel inicia processos nesta máquina, então só aceita conexões locais: escuta em
 `127.0.0.1`, recusa outros nomes de host (proteção contra DNS rebinding) e os WebSockets
 recusam páginas de outras origens. O WebSocket do terminal só aceita a própria página do
-painel, já que um shell dá controle total do computador.
+painel, já que um shell dá controle total do computador. As rotas da Conversa recusam outros sites até
+para ler, e os pedidos de permissão só entram com um código que muda a cada vez que a IA é aberta. Nada disso protege de um
+programa mal-intencionado que já esteja rodando na sua conta do Windows.
 
 ---
 
@@ -389,7 +457,7 @@ AgentsDashboard/
 ├── instalar_voz.bat      # Voz no modo navegador (opcional)
 ├── construir.bat         # Gera o instalador do programa
 ├── abrir.bat, start.bat, stop.bat
-├── backend/              # FastAPI: agentes, terminal, comandos, tarefas, e-mails
+├── backend/              # FastAPI: agentes, terminal, comandos, tarefas, e-mails, voz e Conversa
 │   └── tests/
 ├── frontend/             # HTML + JS puro (sem build)
 ├── extension/            # Extensão do Chrome (opcional)
@@ -398,7 +466,8 @@ AgentsDashboard/
 ├── docs/                 # Google Agenda e montagem do programa
 └── modules/
     ├── Email-Agent/      # Leitura do Gmail + notas e resumo com IA local
-    └── Finance-Agent/    # Módulo Finanças: vai em um arquivo à parte da release
+    ├── Finance-Agent/    # Módulo Finanças: vai em um arquivo à parte da release
+    └── Conversa/         # Módulo Conversa: idem
 ```
 
 ## Testes

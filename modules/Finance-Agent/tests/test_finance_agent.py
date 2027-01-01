@@ -36,10 +36,10 @@ def fake_refresh(calls, price=8.88):
     return refresh
 
 
-def test_loop_searches_every_5_minutes_and_when_the_list_changes(tmp_path, capsys):
+def test_loop_searches_at_the_interval_and_when_the_list_changes(tmp_path, capsys):
     f = tmp_path / "ativos.json"
-    f.write_text('{"ativos": ["MXRF11"]}', "utf-8")
-    c = Clock(9, {2: lambda: f.write_text('{"ativos": ["MXRF11", "PETR4"]}', "utf-8")})
+    f.write_text('{"ativos": ["MXRF11"], "intervalo_minutos": 5}', "utf-8")
+    c = Clock(9, {2: lambda: f.write_text('{"ativos": ["MXRF11", "PETR4"], "intervalo_minutos": 5}', "utf-8")})
     calls = []
     fa.loop(tmp_path, c.now, c.sleep, fake_refresh(calls), c.forever)
     assert [(t - START).seconds // 60 for t in calls] == [0, 2, 7]
@@ -66,3 +66,11 @@ def test_loop_with_an_empty_list_is_quiet(tmp_path):
 
 def test_money():
     assert fa.brl(1234567.8) == "R$ 1.234.567,80" and fa.percent(1.234) == "+1,23%"
+
+
+def test_the_log_never_tells_how_much_the_person_has(tmp_path, capsys):
+    (tmp_path / "ativos.json").write_text('{"ativos": [{"codigo": "MXRF11", "quantidade": 7777}, {"codigo": "x", "quantidade": 7777}]}', "utf-8")
+    c = Clock(2)
+    fa.loop(tmp_path, c.now, c.sleep, fake_refresh([]), c.forever)
+    out = capsys.readouterr().out
+    assert "MXRF11" in out and "7777" not in out and "69" not in out

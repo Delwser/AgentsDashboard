@@ -10,8 +10,8 @@ Precisa de Windows 10 ou 11, Git, o painel instalado (`INSTALAR.bat`) e cerca de
 construir.bat
 ```
 
-Sai `dist\AgentsDashboard-Setup-<versão>.exe`. A primeira vez baixa o Python portátil, as bibliotecas, o
-modelo de voz, o Inno Setup e o instalador do WebView2 (cerca de 700 MB) para `build\`. Nada é instalado
+Sai `dist\AgentsDashboard-Setup-<versão>.exe`. A primeira vez baixa o Python portátil, as bibliotecas,
+o Inno Setup e o instalador do WebView2 (cerca de 250 MB) para `build\`. Nada é instalado
 no seu PC. As próximas aproveitam o que já foi baixado.
 
 - Só entra o que está no **último commit**. Se houver mudança sem commit, o script avisa e pergunta.

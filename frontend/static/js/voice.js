@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { toast } from './toast.js';
 import { esc } from './util.js';
 import { VoiceRoutines } from './voice-routines.js';
-import { groups, micView, naturalView, testResult } from './voice-view.js';
+import { brainView, groups, micView, missingView, modelView, naturalView, talkHelp, testResult } from './voice-view.js';
 
 export class VoiceButton {
   constructor(root) {
@@ -88,8 +88,9 @@ export class VoicePage {
       <section class="panel" data-missing hidden>
         <div class="panel-head"><h2>${icon('download', 15)} Falta instalar</h2></div>
         <div class="vz-body">
-          <p>Abra a pasta do painel, dê dois cliques em <b>instalar_voz.bat</b> e, quando terminar, recarregue esta
-            página. O download é de cerca de 500 MB, uma vez só.</p>
+          <p data-missing-text></p>
+          <progress max="100" hidden></progress>
+          <button type="button" class="btn btn-primary" data-do="missing" hidden></button>
         </div>
       </section>
 
@@ -112,9 +113,33 @@ export class VoicePage {
               <div class="field"><label for="vz-name">Nome para chamar</label>
                 <input class="input" id="vz-name" data-set="name" maxlength="20" autocomplete="off" spellcheck="false" />
                 <small class="vz-err" data-err="name" role="alert"></small></div>
+              <div class="field" data-brain hidden><label for="vz-brain">Quem responde</label>
+                <select class="input" id="vz-brain" data-set="brain">
+                  <option value="local">Só este PC</option>
+                  <option value="hibrido">Híbrido: este PC e a IA</option>
+                  <option value="nuvem">Só a IA</option></select>
+                <p class="hint" data-brain-text></p>
+                <dl class="talk-help" data-talk hidden></dl>
+                <small class="vz-err" data-err="brain" role="alert"></small></div>
               <div class="field"><label for="vz-mic">Microfone</label>
                 <select class="input" id="vz-mic" data-set="mic"></select>
                 <small class="vz-err" data-err="mic" role="alert"></small></div>
+              <div class="vz-natural" data-model hidden>
+                <div class="field"><label for="vz-model">Modelo que entende a fala</label>
+                  <select class="input" id="vz-model" data-set="model">
+                    <option value="leve">Leve: rápido em qualquer PC</option>
+                    <option value="preciso">Preciso: erra menos em frases longas</option></select>
+                  <small class="vz-err" data-err="model" role="alert"></small></div>
+                <div class="field"><label for="vz-device">Onde processar</label>
+                  <select class="input" id="vz-device" data-set="device">
+                    <option value="cpu">Processador</option>
+                    <option value="gpu">Placa de vídeo (NVIDIA)</option></select>
+                  <small class="vz-err" data-err="device" role="alert"></small></div>
+                <p class="hint" data-model-text aria-live="polite"></p>
+                <progress max="100" hidden></progress>
+                <button type="button" class="btn btn-primary btn-sm" data-do="model" hidden></button>
+                <small>Tudo roda neste PC. <a href="https://docs.nvidia.com/cuda/eula/index.html" target="_blank" rel="noopener">Licença dos arquivos da NVIDIA</a></small>
+              </div>
             </div>
           </section>
 
@@ -207,7 +232,7 @@ export class VoicePage {
     const v = this.v;
     if (!v) return;
     const q = s => this.el.querySelector(s);
-    q('[data-missing]').hidden = v.installed;
+    this._box('missing', missingView(v));
     q('[data-main]').hidden = !v.installed;
     q('[data-alert]').hidden = !v.error;
     q('[data-alert]').textContent = v.error?.msg ?? '';
@@ -226,7 +251,18 @@ export class VoicePage {
       else if (el !== document.activeElement) el.value = value ?? '';
     }
     this.routines.onVoice(v);
-    this._natural(naturalView(v.natural));
+    const brain = brainView(v);
+    q('[data-brain]').hidden = !brain;
+    if (brain) {
+      q('[data-brain-text]').textContent = brain.text;
+      for (const o of q('#vz-brain').options) o.disabled = brain.locked && o.value !== 'local' && o.value !== v.brain;
+    }
+    const help = talkHelp(v);
+    q('[data-talk]').hidden = !help;
+    q('[data-talk]').innerHTML = (help ?? []).map(([how, what]) => `<dt>${esc(how)}</dt><dd>${esc(what)}</dd>`).join('');
+    this._box('natural', naturalView(v.natural));
+    this._box('model', this.model = modelView(v));
+    q('#vz-device option[value="gpu"]').disabled = !v.card && v.device !== 'gpu';
     const ready = v.enabled && ['idle', 'waiting'].includes(v.state);
     q('[data-do="sample"]').disabled = !ready;
     const test = q('[data-do="test"]');
@@ -246,16 +282,17 @@ export class VoicePage {
         `<dt>${esc(c.title)}</dt><dd>${c.examples.map(x => `“${esc(x)}”`).join('<br>')}</dd>`).join('')}</dl></details>`).join('');
   }
 
-  _natural(n) {
-    const box = this.el.querySelector('[data-natural]');
+  /** Something optional to download: what it is, how it is going and the button. */
+  _box(what, n) {
+    const box = this.el.querySelector(`[data-${what}]`);
     box.hidden = !n;
     if (!n) return;
-    const text = box.querySelector('[data-natural-text]');
+    const text = box.querySelector(`[data-${what}-text]`);
     if (text.textContent !== n.text) text.textContent = n.text;
     const bar = box.querySelector('progress');
     bar.hidden = n.percent == null;
     bar.value = n.percent ?? 0;
-    const button = box.querySelector('[data-do="natural"]');
+    const button = box.querySelector(`[data-do="${what}"]`);
     button.hidden = !n.button;
     button.textContent = n.button ?? '';
   }
@@ -345,7 +382,8 @@ export class VoicePage {
     const what = e.target.closest('[data-do]')?.dataset.do;
     if (!what) return;
     try {
-      this._done(await { test: () => voiceApi.listen(true), sample: voiceApi.sample, natural: voiceApi.natural }[what]());
+      this._done(await { test: () => voiceApi.listen(true), sample: voiceApi.sample, natural: voiceApi.natural,
+        model: () => voiceApi.download(this.model.pack), missing: () => voiceApi.download('leve') }[what]());
     } catch (ex) {
       toast(ex.message, 'error');
     }

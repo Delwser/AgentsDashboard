@@ -82,3 +82,20 @@ def test_offline(client, agent, monkeypatch):
 def test_another_site_cannot_change_the_list(client, agent):
     r = client.post("/api/finance/refresh", headers={"origin": "https://mal.example"})
     assert r.status_code == 403
+
+
+def test_quantity(client, agent):
+    client.post("/api/finance/refresh")
+    v = client.put("/api/finance/assets/MXRF11", json={"quantidade": 100}).json()
+    assert v["cotas"] is True and v["ativos"][0]["quantidade"] == 100 and v["total"]["valor"] == 888.0
+    assert client.put("/api/finance/assets/MXRF11", json={"quantidade": 0}).json()["total"] is None
+    assert client.put("/api/finance/assets/PETR4", json={"quantidade": 1}).status_code == 404
+    for bad in (-1, 1.5, "dez", None):
+        assert client.put("/api/finance/assets/MXRF11", json={"quantidade": bad}).status_code == 422
+
+
+def test_an_older_module_goes_on_working(client, agent, monkeypatch):
+    monkeypatch.delattr(fb._core(str(agent)).config, "set_quantity")
+    assert client.get("/api/finance").json()["cotas"] is False
+    r = client.put("/api/finance/assets/MXRF11", json={"quantidade": 100})
+    assert r.status_code == 409 and "Atualize o módulo" in r.json()["detail"]

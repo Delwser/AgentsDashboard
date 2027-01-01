@@ -1,4 +1,8 @@
-"""A lista de ativos (ativos.json), editada pela página do painel ou à mão."""
+"""A lista de ativos (ativos.json), editada pela página do painel ou à mão.
+
+Um item é só o código, "MXRF11", ou o código e quantas cotas a pessoa tem:
+{"codigo": "MXRF11", "quantidade": 100}.
+"""
 from __future__ import annotations
 
 import json
@@ -10,8 +14,9 @@ from . import files
 
 BASE = Path(__file__).resolve().parent.parent
 NAME = "ativos.json"
-DEFAULT = {"ativos": ["MXRF11"], "intervalo_minutos": 5}
+DEFAULT = {"ativos": ["MXRF11"], "intervalo_minutos": 60}
 MAX_ASSETS = 60
+MAX_QUANTITY = 1_000_000_000
 CODE = re.compile(r"[A-Z0-9]{4}[0-9]{1,2}[A-Z]?")
 
 
@@ -23,6 +28,8 @@ class Settings(NamedTuple):
     ativos: list[str]
     intervalo: int           # minutos
     ignorados: list[str]     # escritos à mão e que não parecem código de ativo
+    quantidades: dict[str, int] = {}
+    sem_quantidade: tuple = ()  # a quantidade escrita à mão não é um número inteiro
 
 
 def normalize(code) -> str:
@@ -30,6 +37,20 @@ def normalize(code) -> str:
     if not CODE.fullmatch(code):
         raise ConfigError("Use o código de negociação da B3, como MXRF11 ou PETR4.")
     return code
+
+
+def _code(item):
+    return item.get("codigo") if isinstance(item, dict) else item
+
+
+def quantity(value) -> int:
+    """Cotas inteiras; vazio é zero."""
+    text = "" if value is None else str(value).strip()
+    if isinstance(value, float) and value.is_integer():
+        text = str(int(value))
+    if isinstance(value, bool) or not re.fullmatch(r"[0-9]{0,10}", text) or int(text or 0) > MAX_QUANTITY:
+        raise ConfigError("A quantidade precisa ser um número inteiro, como 100.")
+    return int(text or 0)
 
 
 def path(base: Path = BASE) -> Path:
@@ -55,18 +76,24 @@ def _read(base: Path) -> dict:
 
 def load(base: Path = BASE) -> Settings:
     data = _read(base)
-    codes, ignored = [], []
+    codes, ignored, amounts, odd = [], [], {}, []
     for item in data["ativos"]:
         try:
-            code = normalize(item)
+            code = normalize(_code(item))
         except ConfigError:
-            ignored.append(str(item)[:20])
+            ignored.append(str(_code(item))[:20])
             continue
-        if code not in codes:
-            codes.append(code)
+        if code in codes:
+            continue
+        codes.append(code)
+        try:
+            if isinstance(item, dict) and (amount := quantity(item.get("quantidade"))):
+                amounts[code] = amount
+        except ConfigError:
+            odd.append(code)
     every = data.get("intervalo_minutos")
     every = every if isinstance(every, (int, float)) and not isinstance(every, bool) else DEFAULT["intervalo_minutos"]
-    return Settings(codes[:MAX_ASSETS], int(min(max(every, 1), 240)), ignored)
+    return Settings(codes[:MAX_ASSETS], int(min(max(every, 1), 240)), ignored, amounts, tuple(odd))
 
 
 def ensure(base: Path = BASE) -> None:
@@ -89,18 +116,35 @@ def add(code: str, base: Path = BASE) -> str:
     return code
 
 
-def remove(code: str, base: Path = BASE) -> bool:
-    code = normalize(code)
+def _same(item, code: str) -> bool:
+    try:
+        return normalize(_code(item)) == code
+    except ConfigError:
+        return False
 
-    def same(item) -> bool:
-        try:
-            return normalize(item) == code
-        except ConfigError:
-            return False
 
+def set_quantity(code: str, value, base: Path = BASE) -> bool:
+    """False se o ativo não está na lista. Zero ou vazio tira a quantidade."""
+    code, amount = normalize(code), quantity(value)
     with files.lock(base):
         data = _read(base)
-        rest = [i for i in data["ativos"] if not same(i)]
+        spot = next((i for i, item in enumerate(data["ativos"]) if _same(item, code)), None)
+        if spot is None:
+            return False
+        old = data["ativos"][spot]
+        item = {**(old if isinstance(old, dict) else {}), "codigo": code, "quantidade": amount}
+        if not amount:
+            del item["quantidade"]
+        data["ativos"][spot] = item if len(item) > 1 else code
+        files.write_json(path(base), data)
+    return True
+
+
+def remove(code: str, base: Path = BASE) -> bool:
+    code = normalize(code)
+    with files.lock(base):
+        data = _read(base)
+        rest = [i for i in data["ativos"] if not _same(i, code)]
         if len(rest) == len(data["ativos"]):
             return False
         data["ativos"] = rest

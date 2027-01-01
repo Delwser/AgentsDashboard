@@ -8,7 +8,9 @@
 .fin-form .input { width: 150px; text-transform: uppercase; }
 .fin-form .input::placeholder { text-transform: none; }
 .fin-form .btn { white-space: nowrap; }
-.fin-scroll { overflow-x: auto; }
+.page-finance { max-width: 1480px; }
+/* the table fits the room it has, which also depends on the agents list being open */
+.fin-scroll { overflow-x: auto; container: fin / inline-size; }
 
 .fin-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .fin-table th, .fin-table td { padding: 11px 14px; text-align: left; vertical-align: middle; }
@@ -24,17 +26,60 @@
 .fin-spark { display: block; width: 120px; height: 30px; }
 .fin-act { width: 48px; }
 .fin-wait { font-size: 13px; }
+.fin-num small { display: block; margin-top: 2px; font: 12px/1.35 var(--font); color: var(--text-3); }
+.fin-price small.t-warn { color: var(--warn); }
+.fin-ex { white-space: nowrap; }
+.fin-value { font: 600 16px/1.3 var(--display); }
+.fin-qty { width: 84px; height: 32px; padding: 0 8px; text-align: right; font-variant-numeric: tabular-nums; }
+#fin-totals:empty { display: none; }
+.fin-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.fin-without { margin-top: 8px; }
 .fin-foot code { overflow-wrap: anywhere; }
 .fin-hide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-@media (max-width: 1080px) {
-  .fin-table th, .fin-table td { padding-inline: 10px; }
-  .fin-name { max-width: 150px; }
-  .fin-chart, .fin-table thead th:nth-child(5) { display: none; }
+@container fin (max-width: 1450px) {
+  .fin-table .fin-pct { display: block; }
+  .fin-name { max-width: 200px; }
+  .fin-num small { max-width: 130px; margin-left: auto; white-space: normal; }
+}
+@container fin (max-width: 1290px) {
+  .fin-table .fin-chart { display: none; }
+}
+@container fin (max-width: 1130px) {
+  .fin-table th, .fin-table td { padding-inline: 8px; }
+  .fin-name { max-width: 130px; }
+  .fin-num small { max-width: 100px; }
+}
+@container fin (max-width: 960px) {
+  .fin-table th, .fin-table td { padding-inline: 6px; }
+  .fin-table thead th { white-space: normal; }
+  .fin-name { max-width: 90px; }
+  .fin-qty { width: 72px; }
+  .fin-price, .fin-value { font-size: 14px; }
+  .fin-act { width: 40px; }
+}
+/* no room for a table: each asset becomes a card */
+@container fin (max-width: 800px) {
+  .fin-table, .fin-table tbody { display: block; }
+  .fin-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fin-table tbody tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 12px 14px; padding: 14px; position: relative; }
+  .fin-table tbody th, .fin-table tbody td { display: block; width: auto; padding: 0; min-width: 0; text-align: left; }
+  .fin-table tbody th { grid-column: 1 / -1; padding-right: 44px; }
+  .fin-table tbody .fin-act { position: absolute; top: 12px; right: 12px; }
+  .fin-table tbody td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font: 12px/1.3 var(--narrow); color: var(--text-3); }
+  .fin-table tbody .fin-num { text-align: left; }
+  .fin-name { max-width: 100%; }
+  .fin-table .fin-wait { grid-column: 1 / -1; }
+  .fin-num small, .fin-price small { max-width: none; margin-left: 0; }
+  .fin-qty { width: 100%; max-width: 120px; text-align: left; }
+}
+@media (max-width: 1340px) {
+  .fin-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .fin-totals { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   .fin-form { width: 100%; }
   .fin-form .input { flex: 1; width: auto; min-width: 0; }
-  .fin-name { max-width: 110px; }
-  .fin-pct { display: block; }
 }

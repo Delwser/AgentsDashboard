@@ -31,6 +31,7 @@
 .vz-natural { display: grid; gap: 8px; justify-items: start; padding-top: 14px; border-top: 1px solid var(--border); }
 .vz-natural[hidden] { display: none; }
 .vz-natural p { margin: 0; }
+.vz-natural .field { width: 100%; }
 .vz-natural progress { width: 100%; accent-color: var(--accent); }
 .vz-natural small { color: var(--text-3); }
 .vz-natural a { color: var(--accent); }

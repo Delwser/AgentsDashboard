@@ -22,13 +22,13 @@ def fetch(code: str, old: dict, at: datetime, b3=sources.b3, yahoo=sources.yahoo
         quote, offline = None, True
 
     history = None
-    if quote is None or old.get("historico_em") != today:
+    if quote is None or old.get("historico_em") != today or "proventos" not in old:  # guardado pela versão 1.0
         try:
             history = yahoo(code)
         except sources.Offline:
             offline = True
     if history and history.pontos:
-        new.update(historico=history.pontos, historico_em=today)
+        new.update(historico=history.pontos, historico_em=today, proventos=history.proventos)
     if quote is None and history and history.quote:
         # O Yahoo pode estar um dia atrás do que a B3 já tinha dito.
         if not old.get("preco") or (old.get("pregao") or "") < history.quote.pregao:

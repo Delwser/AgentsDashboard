@@ -7,7 +7,7 @@ import voice_config as vc
 
 def test_defaults_when_there_is_no_file():
     assert {k: v for k, v in vc.load().items() if k not in ("routines", "alerts", "ran")} == {"enabled": False, "wake": False, "name": "Alan", "mic": "", "voice": "Daniel",
-                         "volume": 80, "agents": {}}
+                         "volume": 80, "model": "leve", "device": "cpu", "brain": "local", "agents": {}}
 
 
 @pytest.mark.parametrize("content", ["{ruim", "[1]", "", "null"])
