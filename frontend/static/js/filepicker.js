@@ -8,10 +8,16 @@ import { esc } from './util.js';
  * With onFolder(path), it picks a folder instead: files are hidden and each folder opened is reported.
  */
 export class FilePicker {
-  constructor(container, { start = '', selected = '', onSelect = () => {}, onFolder = null } = {}) {
+  constructor(container, { start = '', selected = '', onSelect = () => {}, onFolder = null,
+    accept = e => !!e.is_python, kind = 'python', toggleLabel = 'só .py',
+    emptyFiles = 'Nenhum arquivo .py nesta pasta' } = {}) {
     this.container = container;
     this.onSelect = onSelect;
     this.onFolder = onFolder;
+    this.accept = accept;
+    this.kind = kind;
+    this.toggleLabel = toggleLabel;
+    this.emptyFiles = emptyFiles;
     this.current = '';
     this.parent = '';
     this.selected = selected;
@@ -28,8 +34,8 @@ export class FilePicker {
         <div class="picker-bar">
           <button type="button" class="btn btn-icon btn-ghost btn-sm" data-up title="Pasta acima">${icon('up', 15)}</button>
           <input class="picker-path mono" type="text" spellcheck="false" placeholder="Unidades — cole um caminho e tecle Enter" />
-          <label class="picker-toggle" ${this.onFolder ? 'hidden' : ''} title="Esconder arquivos que não são .py">
-            <input type="checkbox" checked /> só .py
+          <label class="picker-toggle" ${this.onFolder ? 'hidden' : ''} title="Esconder arquivos fora do filtro">
+            <input type="checkbox" checked /> ${esc(this.toggleLabel)}
           </label>
         </div>
         <div class="picker-list" role="listbox"></div>
@@ -54,11 +60,11 @@ export class FilePicker {
       const entry = this.entries[Number(row.dataset.i)];
       if (entry.type !== 'file') {
         this.load(entry.path);
-      } else if (entry.is_python) {
+      } else if (this.accept(entry)) {
         this.selected = entry.name;
         this.selectedFolder = this.current;
         this._renderList();
-        this.onSelect(this.current, entry.name);
+        this.onSelect(this.current, entry.name, entry.path);
       }
     });
   }
@@ -86,18 +92,18 @@ export class FilePicker {
   _renderList(error) {
     const visible = this.entries
       .map((e, i) => ({ ...e, i }))
-      .filter(e => e.type !== 'file' || (!this.onFolder && (!this.onlyPy || e.is_python)));
+      .filter(e => e.type !== 'file' || (!this.onFolder && (!this.onlyPy || this.accept(e))));
 
     if (!visible.length) {
-      const msg = error || (this.onFolder ? 'Nenhuma pasta aqui dentro' : this.entries.length ? 'Nenhum arquivo .py nesta pasta' : 'Pasta vazia');
+      const msg = error || (this.onFolder ? 'Nenhuma pasta aqui dentro' : this.entries.length ? this.emptyFiles : 'Pasta vazia');
       this.list.innerHTML = `<div class="picker-empty">${esc(msg)}</div>`;
       return;
     }
 
     this.list.innerHTML = visible.map(e => {
-      const kind = e.type === 'drive' ? 'drive' : e.type === 'dir' ? 'folder' : e.is_python ? 'python' : 'file';
+      const kind = e.type === 'drive' ? 'drive' : e.type === 'dir' ? 'folder' : this.accept(e) ? this.kind : 'file';
       const sel = e.type === 'file' && e.name === this.selected && this.current === this.selectedFolder;
-      const cls = ['picker-row', `is-${kind}`, sel ? 'selected' : '', e.type === 'file' && !e.is_python ? 'disabled' : ''].join(' ');
+      const cls = ['picker-row', `is-${kind}`, sel ? 'selected' : '', e.type === 'file' && !this.accept(e) ? 'disabled' : ''].join(' ');
       const badge = e.is_venv ? '<span class="badge badge-muted">venv</span>' : '';
       return `<div class="${cls}" data-i="${e.i}" role="option" aria-selected="${sel}">
         ${icon(kind, 15)}<span class="picker-name">${esc(e.name)}</span>${badge}

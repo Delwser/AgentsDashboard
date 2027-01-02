@@ -98,6 +98,9 @@ export const modulesApi = {
   list: () => request('/modules'),
   install: id => request(`/modules/${id}`, { method: 'POST' }),
   remove: id => request(`/modules/${id}`, { method: 'DELETE' }),
+  externos: () => request('/modules/externos'),
+  carregar: caminho => request('/modules/externos', { method: 'POST', body: json({ caminho }) }),
+  removerExterno: id => request(`/modules/externos/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 export const financeApi = {

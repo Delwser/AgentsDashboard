@@ -262,6 +262,10 @@ class LibsInstall(BaseModel):
     rebuild: bool = False
 
 
+class ExternalModuleInstall(BaseModel):
+    caminho: str = Field(min_length=1)
+
+
 class EmailAccount(BaseModel):
     apelido: str = Field(min_length=1, max_length=40)
     email: str = Field(min_length=1, max_length=200)

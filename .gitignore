@@ -18,6 +18,7 @@ backend/gcal.json
 backend/google_client.json
 backend/google_token.json
 backend/modulos/
+backend/externos.json
 AgentsDashboard-instalador.zip
 build/
 dist/

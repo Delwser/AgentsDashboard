@@ -264,6 +264,13 @@ arquivo, cadastra o agente dele e mostra a aba nova. Quando uma versão do paine
 **Atualizar**. **Remover** tira o agente e a aba, mas guarda o que você cadastrou, para o caso de instalar de novo.
 A Conversa é a exceção: não tem agente, só a aba.
 
+### Módulos externos (.zip)
+
+Além do catálogo, dá para **carregar um módulo próprio por `.zip`**, fora do catálogo e das releases: o
+botão **Carregar módulo externo (.zip)** na aba Módulos instala um agente empacotado, só neste PC. Como
+carregar e, principalmente, **como empacotar o seu** (estrutura do zip, o `modulo.json` e o
+`requirements.txt`): [docs/modulos-externos.md](docs/modulos-externos.md).
+
 ### Finanças
 
 Acompanha os ativos da B3 que você escolher (ex.: `MXRF11`).

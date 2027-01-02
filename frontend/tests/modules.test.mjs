@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardHTML, removeText, sizeText } from '../static/js/modules-page.js';
+import { cardHTML, externoCardHTML, removeText, sizeText } from '../static/js/modules-page.js';
 import { LEVELS, fitLevel } from '../static/js/topbar.js';
 
 const base = { id: 'financas', name: 'Finanças', about: 'Preços <b>', route: '#/financas', version: '1.0.0', size: 25348,
@@ -40,4 +40,12 @@ test('the top bar tightens only as much as needed', () => {
   assert.equal(fitLevel(n => { seen.push(n); return n >= 2; }), 2);
   assert.deepEqual(seen, [0, 1, 2]);
   assert.equal(fitLevel(() => false), LEVELS);
+});
+
+test('cartão de módulo externo mostra selo e não deixa texto virar HTML', () => {
+  const html = externoCardHTML({ id: 'x', nome: '<b>Mod', versao: '1.0.0' });
+  assert.match(html, /externo/i);
+  assert.match(html, /&lt;b&gt;Mod/);
+  assert.doesNotMatch(html, /<b>Mod/);
+  assert.match(html, /data-remove-externo="x"/);
 });

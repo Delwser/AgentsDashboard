@@ -28,6 +28,7 @@ import finance_bridge as fb
 import gcal_sync
 import import_data
 import modules
+import externos
 import office
 import paths
 import program
@@ -42,7 +43,7 @@ import voice_config
 import voice_models
 from models import (AgentAction, AgentCreate, AgentUpdate, AppQuit, AppSettings, AppShow, BulkAction, CommandCreate,
                     CommandUpdate, EmailAccount, EmailConfig, EmailLimit, EmailProfile, EmailRescore,
-                    ChatAnswer, ChatAsk, ChatCheck, ChatConfig, ChatLogin, ChatOrder, ChatSend, EmailRule, EmailSummary, FinanceAsset, FinanceQuantity, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
+                    ChatAnswer, ChatAsk, ChatCheck, ChatConfig, ChatLogin, ChatOrder, ChatSend, EmailRule, EmailSummary, ExternalModuleInstall, FinanceAsset, FinanceQuantity, GcalToggle, ImportFolder, LibsInstall, OfficeLook, TaskCreate, TaskSnooze,
                     TaskUpdate, TerminalCreate, TerminalUpdate, VoiceAgentSettings, VoiceListen,
                     VoiceRoutines, VoiceSettings)
 from version import VERSION
@@ -622,6 +623,26 @@ def api_email_summary(body: EmailSummary):
 @app.get("/api/modules")
 def api_modules():
     return modules.look()
+
+
+@app.get("/api/modules/externos")
+def api_external_modules():
+    return externos.listar()
+
+
+@app.post("/api/modules/externos")
+async def api_external_module_install(body: ExternalModuleInstall):
+    item = await asyncio.to_thread(externos.instalar_zip, body.caminho)
+    await asyncio.to_thread(voice_service.refresh)
+    await broadcast_agents()
+    return item
+
+
+@app.delete("/api/modules/externos/{module_id}", status_code=204)
+async def api_external_module_remove(module_id: str):
+    await asyncio.to_thread(externos.remover, module_id)
+    await asyncio.to_thread(voice_service.refresh)
+    await broadcast_agents()
 
 
 @app.post("/api/modules/{module_id}", status_code=202)
